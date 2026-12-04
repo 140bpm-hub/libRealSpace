@@ -1487,9 +1487,16 @@ void SCCockpit::Render(CockpitFace face) {
     // HD cockpit: everything drawn this frame is mirrored in an HD shadow
     // (sharp HUD, radar and instruments). The game logic still uses 320x200.
     const int hd_scale = VGA.cockpitHDScale();
+    // Vector HUD: the HUD gets its own supersampled shadow with smooth
+    // outlines; RSVGA adds anti-aliasing and glow when composing it.
+    const bool vector_hud = hd_scale > 1 && VGA.hud_vector;
     fb->setHDScale(hd_scale, false);
+    fb->hd_smooth_text = vector_hud;
     if (this->hud_framebuffer != nullptr) {
-        this->hud_framebuffer->setHDScale(hd_scale, false);
+        this->hud_framebuffer->setHDScale(vector_hud ? hd_scale * VGA.hudSupersampling() : hd_scale, false);
+        this->hud_framebuffer->hd_smooth_shapes = vector_hud;
+        // Thin HUD strokes: half a 320x200 pixel on screen.
+        this->hud_framebuffer->hd_line_thickness = vector_hud ? hd_scale : (std::max)(1, (hd_scale + 1) / 2);
     }
     fb->clear();
     if (debug_print) {
@@ -1505,7 +1512,12 @@ void SCCockpit::Render(CockpitFace face) {
                     this->hud->small_hud->HINF->center_x - this->hud_framebuffer->width / 2,
                     this->hud->small_hud->HINF->center_y - this->hud_framebuffer->height / 2
                 };
-                fb->blit(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                if (vector_hud) {
+                    fb->blitLogical(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                    VGA.setHudOverlay(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                } else {
+                    fb->blit(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                }
             }
 
         }
@@ -1517,7 +1529,12 @@ void SCCockpit::Render(CockpitFace face) {
                     this->hud->large_hud->HINF->center_x - this->hud_framebuffer->width / 2,
                     this->hud->large_hud->HINF->center_y - this->hud_framebuffer->height / 2
                 };
-                fb->blit(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                if (vector_hud) {
+                    fb->blitLogical(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                    VGA.setHudOverlay(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                } else {
+                    fb->blit(this->hud_framebuffer, hud_pos.x, hud_pos.y);
+                }
             }
         }
         if (!this->hit_animation_playing) {
@@ -1688,9 +1705,12 @@ void SCCockpit::Render(CockpitFace face) {
     VGA.vSync();
     // The VGA framebuffer is shared with menus and scenes: HD only for the cockpit.
     fb->setHDScale(1);
+    fb->hd_smooth_text = false;
     if (this->hud_framebuffer != nullptr) {
         // The 3D cockpit reads the 320x200 HUD only, no need to keep the HD copy.
         this->hud_framebuffer->setHDScale(1);
+        this->hud_framebuffer->hd_smooth_shapes = false;
+        this->hud_framebuffer->hd_line_thickness = 0;
     }
     VGA.upscale = upscale;
     VGA.wide_screen = wide_screen;

@@ -191,6 +191,8 @@ void RSVGA::init(int width, int height) {
     this->wide_screen = this->widescreen_ambilight;
     this->ambilight_sample_width = config.getInt("Video", "ambilight_sample_width", 12);
     this->hd_cockpit_scale_cfg = config.getInt("Video", "hd_cockpit_scale", 0);
+    this->hud_vector = config.getBool("Video", "hud_vector", true);
+    this->hud_glow_strength = (std::max)(0, (std::min)(100, config.getInt("Video", "hud_glow", 35))) / 100.0f;
     
     RSPalette palette;
     TreEntry *entries = (TreEntry *)assets.GetEntryByName("..\\..\\DATA\\PALETTE\\PALETTE.IFF");
@@ -491,9 +493,14 @@ void RSVGA::vSync(void) {
         for (size_t i = 0; i < count; i++) {
             hdDst[i] = lut[hdSrc[i]];
         }
+        if (this->hud_overlay != nullptr) {
+            this->composeHudOverlay(hdDst, hd->width, hd->height, frameBuffer->getHDScale(), lut);
+        }
+        this->hud_overlay = nullptr;
         displayBuffer((uint32_t *)this->hd_data.data(), hd->width, hd->height);
         return;
     }
+    this->hud_overlay = nullptr;
     uint8_t *src = frameBuffer->framebuffer;
     for (size_t i = 0; i < 320 * 200; i++) {
         *dst++ = lut[src[i]];
@@ -644,4 +651,119 @@ int RSVGA::cockpitHDScale(void) const {
         scale = 6;
     }
     return scale;
+}
+
+namespace {
+// Box blur of a w x h plane of 4 interleaved floats, radius r, in place (tmp = scratch).
+void boxBlur4(std::vector<float> &img, std::vector<float> &tmp, int w, int h, int r) {
+    if (r <= 0) {
+        return;
+    }
+    tmp.resize(img.size());
+    const float inv = 1.0f / (2 * r + 1);
+    for (int y = 0; y < h; y++) {
+        const float *src = &img[(size_t)y * w * 4];
+        float *dst = &tmp[(size_t)y * w * 4];
+        float acc[4] = {0, 0, 0, 0};
+        for (int x = -r; x <= r; x++) {
+            int xx = (std::max)(0, (std::min)(w - 1, x));
+            for (int c = 0; c < 4; c++) acc[c] += (x == xx) ? src[xx * 4 + c] : 0.0f;
+        }
+        for (int x = 0; x < w; x++) {
+            for (int c = 0; c < 4; c++) dst[x * 4 + c] = acc[c] * inv;
+            int xo = x - r, xi = x + r + 1;
+            for (int c = 0; c < 4; c++) {
+                if (xo >= 0) acc[c] -= src[xo * 4 + c];
+                if (xi < w) acc[c] += src[xi * 4 + c];
+            }
+        }
+    }
+    for (int x = 0; x < w; x++) {
+        float acc[4] = {0, 0, 0, 0};
+        for (int y = 0; y <= r && y < h; y++) {
+            for (int c = 0; c < 4; c++) acc[c] += tmp[((size_t)y * w + x) * 4 + c];
+        }
+        for (int y = 0; y < h; y++) {
+            for (int c = 0; c < 4; c++) img[((size_t)y * w + x) * 4 + c] = acc[c] * inv;
+            int yo = y - r, yi = y + r + 1;
+            for (int c = 0; c < 4; c++) {
+                if (yo >= 0) acc[c] -= tmp[((size_t)yo * w + x) * 4 + c];
+                if (yi < h) acc[c] += tmp[((size_t)yi * w + x) * 4 + c];
+            }
+        }
+    }
+}
+}
+
+// Puts the HUD (drawn supersampled in its own HD shadow) into the HD picture:
+// the supersampled pixels are averaged (anti-aliasing), a blurred copy gives
+// the glow, and the result only shows where the cockpit picture is transparent
+// (the canopy frame, MFDs and the rest of the cockpit stay in front).
+void RSVGA::composeHudOverlay(Texel *dst, int dstW, int dstH, int scale, const Texel *lut) {
+    FrameBuffer *src = this->hud_overlay->getHD();
+    if (src == nullptr || scale <= 1) {
+        return;
+    }
+    const int ss = this->hud_overlay->getHDScale() / scale;
+    if (ss < 1 || ss * scale != this->hud_overlay->getHDScale()) {
+        return;
+    }
+    const int w = src->width / ss;
+    const int h = src->height / ss;
+    const size_t n = (size_t)w * h * 4;
+    this->hud_rgba.assign(n, 0.0f);
+    const float invSamples = 1.0f / (ss * ss);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            float acc[4] = {0, 0, 0, 0};
+            for (int sy = 0; sy < ss; sy++) {
+                const uint8_t *row = src->framebuffer + (size_t)(y * ss + sy) * src->width + x * ss;
+                for (int sx = 0; sx < ss; sx++) {
+                    uint8_t v = row[sx];
+                    if (v == 255) continue;
+                    const Texel &t = lut[v];
+                    acc[0] += t.r; acc[1] += t.g; acc[2] += t.b; acc[3] += 255.0f;
+                }
+            }
+            float *o = &this->hud_rgba[((size_t)y * w + x) * 4];
+            for (int c = 0; c < 4; c++) o[c] = acc[c] * invSamples / 255.0f;
+        }
+    }
+    const bool glow = this->hud_vector && this->hud_glow_strength > 0.0f;
+    if (glow) {
+        this->hud_glow = this->hud_rgba;
+        int radius = (std::max)(1, scale);
+        boxBlur4(this->hud_glow, this->hud_tmp, w, h, radius);
+        boxBlur4(this->hud_glow, this->hud_tmp, w, h, radius);
+    }
+    const int ox = this->hud_overlay_x * scale;
+    const int oy = this->hud_overlay_y * scale;
+    const float gs = this->hud_glow_strength * 2.5f;
+    for (int y = 0; y < h; y++) {
+        int dy = oy + y;
+        if (dy < 0 || dy >= dstH) continue;
+        for (int x = 0; x < w; x++) {
+            int dx = ox + x;
+            if (dx < 0 || dx >= dstW) continue;
+            Texel &d = dst[(size_t)dy * dstW + dx];
+            if (d.a != 0) continue; // cockpit in front
+            const float *l = &this->hud_rgba[((size_t)y * w + x) * 4];
+            float r = l[0], g = l[1], b = l[2], a = l[3];
+            if (glow) {
+                const float *gl = &this->hud_glow[((size_t)y * w + x) * 4];
+                float ga = (std::min)(1.0f, gl[3] * gs);
+                if (ga > 0.0f && gl[3] > 0.0f) {
+                    float k = ga / gl[3] * (1.0f - a);
+                    r += gl[0] * k; g += gl[1] * k; b += gl[2] * k;
+                    a += ga * (1.0f - a);
+                }
+            }
+            if (a <= 0.0f) continue;
+            // The texture is drawn with straight alpha.
+            d.r = (uint8_t)(std::min)(255.0f, r / a * 255.0f + 0.5f);
+            d.g = (uint8_t)(std::min)(255.0f, g / a * 255.0f + 0.5f);
+            d.b = (uint8_t)(std::min)(255.0f, b / a * 255.0f + 0.5f);
+            d.a = (uint8_t)(std::min)(255.0f, a * 255.0f + 0.5f);
+        }
+    }
 }

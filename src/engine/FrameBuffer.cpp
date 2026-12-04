@@ -306,7 +306,9 @@ void FrameBuffer::printText(RSFont *font, Point2D *coo, char *text, uint8_t colo
             position.y = anchorY - shape->topDist;
             shape->SetPosition(&position);
             shape->SetColorOffset(color);
+            this->hd_text_drawing = true;
             drawShape(shape);
+            this->hd_text_drawing = false;
             shape->SetColorOffset(0);
             shape->SetPosition(&saved);
         }
@@ -440,7 +442,9 @@ void FrameBuffer::printText_SM(RSFont *font, Point2D *coo, char *text, uint8_t c
             isOutOfBounds = true;
         }
         shape->SetPosition(coo);
+        this->hd_text_drawing = true;
         drawShape(shape);
+        this->hd_text_drawing = false;
         coo->y = lineHeight;
         if (isOutOfBounds) {
             coo->y += shape->GetHeight();
@@ -645,7 +649,7 @@ void FrameBuffer::hdLine(int x1, int y1, int x2, int y2, uint8_t color, int bx1,
     const int s = this->hd_scale;
     FrameBuffer *dst = this->hd;
     if (thickness <= 0) {
-        thickness = this->hd_line_thickness > 0 ? this->hd_line_thickness : (std::max)(1, (s + 1) / 2);
+        thickness = this->hd_line_thickness > 0 ? this->hd_line_thickness : s;
     }
     if (skip < 1) {
         skip = 1;
@@ -686,7 +690,7 @@ void FrameBuffer::hdLine(int x1, int y1, int x2, int y2, uint8_t color, int bx1,
 
 void FrameBuffer::hdEllipse(int x, int y, int rx, int ry, uint8_t color) {
     const int s = this->hd_scale;
-    int thickness = this->hd_line_thickness > 0 ? this->hd_line_thickness : (std::max)(1, (s + 1) / 2);
+    int thickness = this->hd_line_thickness > 0 ? this->hd_line_thickness : s;
     int cx = x * s + s / 2;
     int cy = y * s + s / 2;
     int lo = -(thickness / 2);
@@ -721,6 +725,10 @@ void FrameBuffer::hdShape(RLEShape *shape, bool withBox, int bx1, int bx2, int b
     int y1 = shape->position.y + 2 * h + 2;
     y0 = (std::max)(0, y0);
     y1 = (std::min)(this->height - 1, y1);
+    if (this->hd_smooth_shapes || (this->hd_smooth_text && this->hd_text_drawing)) {
+        this->hdSmoothRegion(y0, y1);
+        return;
+    }
     for (int yy = y0; yy <= y1; yy++) {
         uint8_t *row = this->hd_scratch + (size_t)yy * this->width;
         for (int xx = 0; xx < this->width; xx++) {
@@ -760,4 +768,74 @@ void FrameBuffer::blitWithMask(FrameBuffer *src, int x, int y, uint8_t mask) {
         return;
     }
     this->blitWithMask(src->framebuffer, x, y, src->width, src->height, mask);
+}
+
+// Draws the pixels of the scratch buffer (rows y0..y1) into the HD shadow
+// with an interpolated outline, then cleans the scratch rows.
+void FrameBuffer::hdSmoothRegion(int y0, int y1) {
+    int minx = this->width, maxx = -1, miny = this->height, maxy = -1;
+    for (int yy = y0; yy <= y1; yy++) {
+        const uint8_t *row = this->hd_scratch + (size_t)yy * this->width;
+        for (int xx = 0; xx < this->width; xx++) {
+            if (row[xx] != 255) {
+                minx = (std::min)(minx, xx);
+                maxx = (std::max)(maxx, xx);
+                miny = (std::min)(miny, yy);
+                maxy = (std::max)(maxy, yy);
+            }
+        }
+    }
+    if (maxx < 0) {
+        return;
+    }
+    const int s = this->hd_scale;
+    const uint8_t *sc = this->hd_scratch;
+    const int w = this->width;
+    auto at = [&](int x, int y) -> uint8_t {
+        if (x < minx || x > maxx || y < miny || y > maxy) {
+            return 255;
+        }
+        return sc[(size_t)y * w + x];
+    };
+    FrameBuffer *dst = this->hd;
+    const int hx0 = minx * s, hx1 = (maxx + 1) * s - 1;
+    const int hy0 = miny * s, hy1 = (maxy + 1) * s - 1;
+    for (int Y = hy0; Y <= hy1; Y++) {
+        float v = (Y + 0.5f) / s - 0.5f;
+        int ly = (int)floorf(v);
+        float fy = v - ly;
+        for (int X = hx0; X <= hx1; X++) {
+            float u = (X + 0.5f) / s - 0.5f;
+            int lx = (int)floorf(u);
+            float fx = u - lx;
+            uint8_t c00 = at(lx, ly), c10 = at(lx + 1, ly), c01 = at(lx, ly + 1), c11 = at(lx + 1, ly + 1);
+            float w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+            float coverage = (c00 != 255 ? w00 : 0) + (c10 != 255 ? w10 : 0) + (c01 != 255 ? w01 : 0) + (c11 != 255 ? w11 : 0);
+            if (coverage < 0.5f) {
+                continue;
+            }
+            uint8_t color = at(X / s, Y / s);
+            if (color == 255) {
+                float best = -1.0f;
+                if (c00 != 255 && w00 > best) { best = w00; color = c00; }
+                if (c10 != 255 && w10 > best) { best = w10; color = c10; }
+                if (c01 != 255 && w01 > best) { best = w01; color = c01; }
+                if (c11 != 255 && w11 > best) { best = w11; color = c11; }
+            }
+            dst->framebuffer[(size_t)Y * dst->width + X] = color;
+        }
+    }
+    for (int yy = miny; yy <= maxy; yy++) {
+        memset(this->hd_scratch + (size_t)yy * w + minx, 255, maxx - minx + 1);
+    }
+}
+
+void FrameBuffer::blitLogical(FrameBuffer *src, int x, int y) {
+    if (src == nullptr) {
+        return;
+    }
+    bool active = this->hd_active;
+    this->hd_active = false;
+    this->blit(src->framebuffer, x, y, src->width, src->height);
+    this->hd_active = active;
 }

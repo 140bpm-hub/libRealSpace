@@ -28,7 +28,8 @@ TEST(FrameBufferHD, LogicalPictureUnchanged) {
     EXPECT_EQ(0, memcmp(plain.framebuffer, hd.framebuffer, 150 * 128));
 }
 
-// Every HD pixel that is set must lie within one logical pixel of a set logical pixel.
+// Every HD pixel that is set must lie close to a set logical pixel (the HD
+// strokes are one logical pixel wide and are clipped on the HD grid).
 TEST(FrameBufferHD, ShadowMatchesLogical) {
     FrameBuffer fb(150, 128);
     fb.setHDScale(4, false);
@@ -45,8 +46,8 @@ TEST(FrameBufferHD, ShadowMatchesLogical) {
             set++;
             int lx = x / 4, ly = y / 4;
             bool near = false;
-            for (int dy = -1; dy <= 1 && !near; dy++)
-                for (int dx = -1; dx <= 1 && !near; dx++) {
+            for (int dy = -2; dy <= 2 && !near; dy++)
+                for (int dx = -2; dx <= 2 && !near; dx++) {
                     int xx = lx + dx, yy = ly + dy;
                     if (xx < 0 || yy < 0 || xx >= fb.width || yy >= fb.height) continue;
                     near = fb.framebuffer[yy * fb.width + xx] != 255;
@@ -120,4 +121,52 @@ TEST(FrameBufferHD, ShapeIsEnlarged) {
             ASSERT_EQ(hd->framebuffer[y * hd->width + x], fb.framebuffer[(y / 4) * fb.width + x / 4]) << x << "," << y;
     EXPECT_EQ(fb.framebuffer[7 * 40 + 5], 11);
     EXPECT_EQ(fb.framebuffer[18 * 40 + 27], 15);
+}
+
+// Rows of lines used as a fill stay solid in the HD shadow.
+TEST(FrameBufferHD, LineFillsStaySolid) {
+    FrameBuffer fb(40, 30);
+    fb.setHDScale(5, false);
+    fb.clear();
+    for (int y = 10; y < 20; y++) fb.line(0, y, 39, y, 9);
+    FrameBuffer *hd = fb.getHD();
+    for (int y = 10 * 5 + 3; y < 19 * 5; y++)
+        for (int x = 5; x < 35 * 5; x++)
+            ASSERT_EQ(hd->framebuffer[y * hd->width + x], 9) << x << "," << y;
+}
+
+// Smooth outlines: a straight stroke keeps its width, a staircase gets smooth
+// and the picture stays inside the shape's neighbourhood.
+TEST(FrameBufferHD, SmoothShapes) {
+    std::vector<uint8_t> data;
+    auto s16 = [&](int16_t v) { data.push_back(v & 0xFF); data.push_back((v >> 8) & 0xFF); };
+    // 4x4: a horizontal bar on row 0 and a diagonal staircase below.
+    s16(3); s16(0); s16(0); s16(3);
+    s16(4 << 1); s16(0); s16(0); for (int i = 0; i < 4; i++) data.push_back(7);
+    for (int i = 1; i < 4; i++) { s16(1 << 1); s16(i); s16(i); data.push_back(7); }
+    s16(0);
+    RLEShape shape;
+    shape.init(data.data(), data.size());
+    FrameBuffer fb(20, 20);
+    fb.setHDScale(8, false);
+    fb.hd_smooth_shapes = true;
+    fb.clear();
+    Point2D pos = {5, 5};
+    shape.SetPosition(&pos);
+    fb.drawShape(&shape);
+    FrameBuffer *hd = fb.getHD();
+    auto px = [&](int x, int y) { return hd->framebuffer[y * hd->width + x]; };
+    // Middle of the bar: full stroke height.
+    for (int y = 5 * 8; y < 6 * 8; y++) EXPECT_EQ(px(6 * 8 + 4, y), 7) << y;
+    // Centre of every staircase pixel is set.
+    for (int i = 1; i < 4; i++) EXPECT_EQ(px((5 + i) * 8 + 4, (5 + i) * 8 + 4), 7);
+    // Outer corner of an isolated diagonal step is cut (smoothed).
+    EXPECT_EQ(px((5 + 3) * 8 + 7, (5 + 3) * 8), 255);
+    // Nothing outside the shape's bounding box.
+    for (int y = 0; y < hd->height; y++)
+        for (int x = 0; x < hd->width; x++)
+            if (x < 5 * 8 || x >= 9 * 8 || y < 5 * 8 || y >= 9 * 8) ASSERT_EQ(px(x, y), 255);
+    // Logical picture unchanged.
+    EXPECT_EQ(fb.framebuffer[5 * 20 + 5], 7);
+    EXPECT_EQ(fb.framebuffer[8 * 20 + 8], 7);
 }

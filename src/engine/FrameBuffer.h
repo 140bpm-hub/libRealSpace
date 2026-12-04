@@ -25,6 +25,7 @@ private:
     bool hd_active{false};
     uint8_t *hd_scratch{nullptr};
     int hd_scratch_size{0};
+    bool hd_text_drawing{false};
 
     void putPixel(int x, int y, uint8_t color);
     void hdBlock(int x, int y, uint8_t color);
@@ -32,6 +33,7 @@ private:
     void hdLine(int x1, int y1, int x2, int y2, uint8_t color, int bx1, int bx2, int by1, int by2, int skip, int thickness);
     void hdEllipse(int x, int y, int rx, int ry, uint8_t color);
     void hdShape(RLEShape *shape, bool withBox, int bx1, int bx2, int by1, int by2);
+    void hdSmoothRegion(int y0, int y1);
 public:
     uint8_t *framebuffer{nullptr};
     int width{0};
@@ -79,8 +81,17 @@ public:
     bool hasHD() const { return hd_active && hd != nullptr; }
     int getHDScale() const { return hasHD() ? hd_scale : 1; }
     FrameBuffer *getHD() { return hasHD() ? hd : nullptr; }
-    // Line thickness in HD pixels (default: half a logical pixel, at least 1).
+    // Line thickness in HD pixels. Default (0): one logical pixel, so rows of
+    // lines used as fills stay solid; the HUD uses thinner lines.
     int hd_line_thickness{0};
+    // Vector look for bitmaps in the HD shadow: instead of enlarging pixel
+    // blocks, the outline of the shape is interpolated (bilinear coverage,
+    // threshold 1/2), so diagonals and curves of glyphs and symbols become
+    // smooth while straight strokes keep their width.
+    bool hd_smooth_shapes{false}; // every shape (HUD symbols and text)
+    bool hd_smooth_text{false};   // only text printed with printText*
+    // Copies only the 320x200 picture, the HD shadow is left as it is.
+    void blitLogical(FrameBuffer *src, int x, int y);
     // Blits another framebuffer; uses its HD shadow when both have one.
     void blit(FrameBuffer *src, int x, int y);
     void blitWithMask(FrameBuffer *src, int x, int y, uint8_t mask);
