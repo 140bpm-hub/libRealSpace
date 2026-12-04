@@ -133,6 +133,17 @@ void RSScreen::openScreen(void){
         drawableW = this->width;
         drawableH = this->height;
     }
+    // keep the stored sizes in step with the window (resize, maximize, fullscreen toggle)
+    if (drawableW != this->width || drawableH != this->height) {
+        this->width = drawableW;
+        this->height = drawableH;
+        if (m_postProcessTexture != 0) {
+            // reallocated at the new size on the next refresh()
+            glDeleteTextures(1, &m_postProcessTexture);
+            m_postProcessTexture = 0;
+        }
+    }
+    SDL_GetWindowSize(m_window, &this->logical_width, &this->logical_height);
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

@@ -76,6 +76,8 @@ public:
     RSVGA();
     ~RSVGA();
     void init(int width, int height);
+    // follow the window size (RSScreen::openScreen on resize)
+    void resize(int newWidth, int newHeight) { this->width = newWidth; this->height = newHeight; }
     void activate(void);
     void setPalette(VGAPalette* newPalette);
     VGAPalette* getPalette(void);
