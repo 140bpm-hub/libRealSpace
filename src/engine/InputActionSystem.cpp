@@ -44,7 +44,11 @@ void InputActionSystem::update() {
         InputAction::KEY_ESCAPE,
         InputAction::MOUSE_LEFT,
         InputAction::MOUSE_POS_X,
-        InputAction::MOUSE_POS_Y
+        InputAction::MOUSE_POS_Y,
+        // the menu cursor is driven by the relative motion (GameEngine::pumpEvents, relative mouse mode):
+        // without these the cursor freezes on screens with a text field (pilot registration)
+        InputAction::MOUSE_DIFF_X,
+        InputAction::MOUSE_DIFF_Y
     };
 
     bool textMode = (m_inputMode == InputMode::TEXT_INPUT);
