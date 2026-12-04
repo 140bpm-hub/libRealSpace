@@ -1390,6 +1390,9 @@ void SCStrike::setCameraLookat(Vector3D obj_pos) {
  * - Managing the display of cockpit elements like communication and weapons.
  */
 void SCStrike::runFrame(void) {
+    // the stick deflection follows the current screen size (window resize)
+    this->max_stick_x = RSScreen::instance().width / 2;
+    this->max_stick_y = RSScreen::instance().height / 2;
     Mixer.setVolume(this->engine_channel_volume, 5);
     this->checkKeyboard();
     this->afterInput();

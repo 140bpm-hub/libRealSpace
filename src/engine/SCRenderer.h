@@ -147,6 +147,15 @@ public:
     virtual void init(int width, int height);
     virtual void clear(void);
     virtual void resetCameraPerspective();
+    // follow the window size: keep the current field of view, update the aspect ratio
+    void resize(int32_t newWidth, int32_t newHeight) {
+        if (newWidth <= 0 || newHeight <= 0 || (newWidth == this->width && newHeight == this->height)) {
+            return;
+        }
+        this->width = newWidth;
+        this->height = newHeight;
+        camera.setPersective(camera.fovy, this->width / (float)this->height, 1.5f, this->max_view_distance + this->max_view_distance * 0.2f);
+    }
     virtual void drawParticle(Vector3D pos, float alpha);
     virtual void drawModel(RSEntity *object, size_t lodLevel, Vector3D position, Vector3D orientation, Vector3D ajustement, float scale);
     virtual void drawModel(RSEntity *object, size_t lodLevel, Vector3D position, Vector3D orientation, Vector3D ajustement);

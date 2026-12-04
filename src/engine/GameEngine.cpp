@@ -257,6 +257,16 @@ void GameEngine::pumpEvents(void) {
 
     // Met à jour tout (Keyboard encapsule InputActionSystem/EventManager)
     m_keyboard->update();
+    // a resize event may have changed the screen size during update(): pass it on only when it
+    // changed, so screens that size the renderer themselves (VR) are left alone otherwise
+    static int lastScreenWidth = Screen->width;
+    static int lastScreenHeight = Screen->height;
+    if (Screen->width != lastScreenWidth || Screen->height != lastScreenHeight) {
+        lastScreenWidth = Screen->width;
+        lastScreenHeight = Screen->height;
+        VGA.resize(Screen->width, Screen->height);
+        Renderer.resize(Screen->width, Screen->height);
+    }
 
     // Position absolue (pixels fenêtre)
     int px, py;
