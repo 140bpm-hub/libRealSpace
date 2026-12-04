@@ -190,6 +190,7 @@ void RSVGA::init(int width, int height) {
     this->widescreen_ambilight = config.getBool("Video", "widescreen_ambilight", true);
     this->wide_screen = this->widescreen_ambilight;
     this->ambilight_sample_width = config.getInt("Video", "ambilight_sample_width", 12);
+    this->hd_cockpit_scale_cfg = config.getInt("Video", "hd_cockpit_scale", 0);
     
     RSPalette palette;
     TreEntry *entries = (TreEntry *)assets.GetEntryByName("..\\..\\DATA\\PALETTE\\PALETTE.IFF");
@@ -478,6 +479,21 @@ void RSVGA::vSync(void) {
     Texel lut[256];
     memcpy(lut, palette.colors, sizeof(lut));
     lut[255].a = 0;
+    if (frameBuffer->hasHD()) {
+        // HD cockpit: show the HD shadow of the framebuffer instead of the 320x200 picture.
+        FrameBuffer *hd = frameBuffer->getHD();
+        size_t count = (size_t)hd->width * hd->height;
+        if (this->hd_data.size() != count) {
+            this->hd_data.resize(count);
+        }
+        Texel *hdDst = this->hd_data.data();
+        const uint8_t *hdSrc = hd->framebuffer;
+        for (size_t i = 0; i < count; i++) {
+            hdDst[i] = lut[hdSrc[i]];
+        }
+        displayBuffer((uint32_t *)this->hd_data.data(), hd->width, hd->height);
+        return;
+    }
     uint8_t *src = frameBuffer->framebuffer;
     for (size_t i = 0; i < 320 * 200; i++) {
         *dst++ = lut[src[i]];
@@ -610,4 +626,22 @@ void RSVGA::interpolerPalettes(VGAPalette* palette1, VGAPalette* palette2, float
         couleur->b = (uint8_t)(c1->b * (1.0f - facteur) + c2->b * facteur);
         couleur->a = (uint8_t)(c1->a * (1.0f - facteur) + c2->a * facteur);
     }
+}
+int RSVGA::cockpitHDScale(void) const {
+    if (this->hd_cockpit_scale_cfg == 1) {
+        return 1;
+    }
+    if (this->hd_cockpit_scale_cfg > 1) {
+        return (std::min)(this->hd_cockpit_scale_cfg, 8);
+    }
+    // Automatic: the largest factor that does not exceed the window height,
+    // so the picture is only enlarged (never shrunk) by the GPU.
+    int scale = this->height / 200;
+    if (scale < 2) {
+        scale = 2;
+    }
+    if (scale > 6) {
+        scale = 6;
+    }
+    return scale;
 }

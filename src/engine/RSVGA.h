@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #ifdef _WIN32
 #include <Windows.h>
 #endif
@@ -40,6 +41,11 @@ private:
     int side_buffer_w{0};
     int side_buffer_h{0};
 
+    // --- HD cockpit ---
+    // Video/hd_cockpit_scale: 0 = automatic (from the window height), 1 = off, n = fixed factor.
+    int hd_cockpit_scale_cfg{0};
+    std::vector<Texel> hd_data;
+
 public:
     bool upscale{false};
     bool wide_screen{false};
@@ -76,6 +82,8 @@ public:
     void vSync(void);
     void fadeOut(int steps = 10, int delayMs = 50);
     FrameBuffer* getFrameBuffer(void){ return frameBuffer;};
+    // Factor of the HD shadow used by the 2D cockpit (1 = off).
+    int cockpitHDScale(void) const;
 
     void ajusterContraste(float facteur);
     void ajusterLuminosite(float facteur);

@@ -7,21 +7,39 @@ FrameBuffer::FrameBuffer(int w, int h) {
     this->height = h;
 }
 FrameBuffer::~FrameBuffer() {
+    delete this->hd;
+    this->hd = nullptr;
+    delete[] this->hd_scratch;
+    this->hd_scratch = nullptr;
     if (this->framebuffer == nullptr)
         return;
-    delete (this->framebuffer);
+    delete[] (this->framebuffer);
     this->framebuffer = nullptr;
     this->width = 0;
     this->height = 0;
 }
-void FrameBuffer::clear() { memset(this->framebuffer, 255, this->width * this->height); }
-void FrameBuffer::fillWithColor(uint8_t color) { memset(this->framebuffer, color, this->width * this->height); }
+void FrameBuffer::clear() {
+    memset(this->framebuffer, 255, this->width * this->height);
+    if (this->hasHD()) {
+        this->hd->clear();
+    }
+}
+void FrameBuffer::fillWithColor(uint8_t color) {
+    memset(this->framebuffer, color, this->width * this->height);
+    if (this->hasHD()) {
+        this->hd->fillWithColor(color);
+    }
+}
 bool FrameBuffer::drawShape(RLEShape *shape) {
     if (shape != nullptr) {
         size_t byteRead = 0;
         shape->buffer_size.x = this->width;
         shape->buffer_size.y = this->height;
-        return shape->Expand(this->framebuffer, &byteRead);
+        bool result = shape->Expand(this->framebuffer, &byteRead);
+        if (this->hasHD()) {
+            this->hdShape(shape, false, 0, 0, 0, 0);
+        }
+        return result;
     }
     return (false);
 }
@@ -30,19 +48,34 @@ bool FrameBuffer::drawShapeWithBox(RLEShape *shape, int bx1, int bx2, int by1, i
         size_t byteRead = 0;
         shape->buffer_size.x = this->width;
         shape->buffer_size.y = this->height;
-        return shape->ExpandWithBox(this->framebuffer, &byteRead, bx1, bx2, by1, by2);
+        bool result = shape->ExpandWithBox(this->framebuffer, &byteRead, bx1, bx2, by1, by2);
+        if (this->hasHD()) {
+            this->hdShape(shape, true, bx1, bx2, by1, by2);
+        }
+        return result;
     }
     return (false);
 }
 void FrameBuffer::fillLineColor(size_t lineIndex, uint8_t color) {
     memset(this->framebuffer + lineIndex * this->width, color, this->width);
+    if (this->hasHD()) {
+        for (int i = 0; i < this->hd_scale; i++) {
+            this->hd->fillLineColor(lineIndex * this->hd_scale + i, color);
+        }
+    }
+}
+void FrameBuffer::putPixel(int x, int y, uint8_t color) {
+    if (x < 0 || x >= this->width || y < 0 || y >= this->height)
+        return;
+    this->framebuffer[(y * this->width) + x] = color;
 }
 void FrameBuffer::plot_pixel(int x, int y, uint8_t color) {
     if (x < 0 || x >= this->width || y < 0 || y >= this->height)
         return;
-    if ((y * this->width) + x < 0 || (y * this->width) + x >= this->width * this->height)
-        return;
     this->framebuffer[(y * this->width) + x] = color;
+    if (this->hasHD()) {
+        this->hdBlock(x, y, color);
+    }
 }
 
 /**************************************************************************
@@ -60,13 +93,17 @@ void FrameBuffer::lineThick(int x1, int y1, int x2, int y2, uint8_t color, int t
         return;
     }
     int half = thickness / 2;
+    if (this->hasHD()) {
+        int s = this->hd_scale;
+        this->hdLine(x1, y1, x2, y2, color, -1, this->width, -1, this->height, 1, (2 * half + 1) * s - s / 2);
+    }
     int dx = abs(x2 - x1), sx = x1 < x2 ? 1 : -1;
     int dy = -abs(y2 - y1), sy = y1 < y2 ? 1 : -1;
     int err = dx + dy;
     while (true) {
         for (int oy = -half; oy <= half; oy++)
             for (int ox = -half; ox <= half; ox++)
-                plot_pixel(x1 + ox, y1 + oy, color);
+                putPixel(x1 + ox, y1 + oy, color);
         if (x1 == x2 && y1 == y2) break;
         int e2 = 2 * err;
         if (e2 >= dy) { err += dy; x1 += sx; }
@@ -83,6 +120,11 @@ void FrameBuffer::lineWithBox(int x1, int y1, int x2, int y2, uint8_t color, int
 void FrameBuffer::lineWithBoxWithSkip(int x1, int y1, int x2, int y2, uint8_t color, int bx1, int bx2, int by1, int by2, int skip) {
     if (x1 > this->width || x2 > this->width || y1 > this->height || y2 > this->height)
         return;
+    if (skip < 1)
+        skip = 1;
+    if (this->hasHD()) {
+        this->hdLine(x1, y1, x2, y2, color, bx1, bx2, by1, by2, skip, 0);
+    }
     int i, dx, dy, sdx, sdy, dxabs, dyabs, x, y, px, py;
 
     dx = x2 - x1; /* the horizontal distance of the line */
@@ -107,7 +149,7 @@ void FrameBuffer::lineWithBoxWithSkip(int x1, int y1, int x2, int y2, uint8_t co
             px += sdx;
             if (i % skip == 0) {
                 if (px >= bx1 && px <= bx2 && py >= by1 && py <= by2) {
-                    plot_pixel(px, py, color);
+                    putPixel(px, py, color);
                 }
             }
         }
@@ -122,7 +164,7 @@ void FrameBuffer::lineWithBoxWithSkip(int x1, int y1, int x2, int y2, uint8_t co
             py += sdy;
             if (i % skip == 0) {
                 if (px >= bx1 && px <= bx2 && py >= by1 && py <= by2) {
-                    plot_pixel(px, py, color);
+                    putPixel(px, py, color);
                 }
             }
         }
@@ -146,6 +188,9 @@ void FrameBuffer::ellipse(int x, int y, int rx, int ry, uint8_t color) {
         this->plot_pixel(x, y, color);
         return;
     }
+    if (this->hasHD()) {
+        this->hdEllipse(x, y, rx, ry, color);
+    }
     long rx2 = (long)rx * rx;
     long ry2 = (long)ry * ry;
     long px = 0;
@@ -154,10 +199,10 @@ void FrameBuffer::ellipse(int x, int y, int rx, int ry, uint8_t color) {
     int ey = ry;
     long decision = ry2 - rx2 * ry + rx2 / 4;
     while (px < py) {
-        this->plot_pixel(x + ex, y + ey, color);
-        this->plot_pixel(x - ex, y + ey, color);
-        this->plot_pixel(x + ex, y - ey, color);
-        this->plot_pixel(x - ex, y - ey, color);
+        this->putPixel(x + ex, y + ey, color);
+        this->putPixel(x - ex, y + ey, color);
+        this->putPixel(x + ex, y - ey, color);
+        this->putPixel(x - ex, y - ey, color);
         ex++;
         px += 2 * ry2;
         if (decision < 0) {
@@ -170,10 +215,10 @@ void FrameBuffer::ellipse(int x, int y, int rx, int ry, uint8_t color) {
     }
     decision = (long)(ry2 * (ex + 0.5) * (ex + 0.5) + rx2 * (long)(ey - 1) * (ey - 1) - rx2 * ry2);
     while (ey >= 0) {
-        this->plot_pixel(x + ex, y + ey, color);
-        this->plot_pixel(x - ex, y + ey, color);
-        this->plot_pixel(x + ex, y - ey, color);
-        this->plot_pixel(x - ex, y - ey, color);
+        this->putPixel(x + ex, y + ey, color);
+        this->putPixel(x - ex, y + ey, color);
+        this->putPixel(x + ex, y - ey, color);
+        this->putPixel(x - ex, y - ey, color);
         ey--;
         py -= 2 * rx2;
         if (decision > 0) {
@@ -186,6 +231,9 @@ void FrameBuffer::ellipse(int x, int y, int rx, int ry, uint8_t color) {
     }
 }
 void FrameBuffer::circle_slow(int x, int y, int radius, uint8_t color) {
+    if (this->hasHD() && radius > 0) {
+        this->hdEllipse(x, y, radius, radius, color);
+    }
     float n = 0, invradius = 1 / (float)radius;
     int dx = 0, dy = radius - 1;
     uint16_t dxoffset, dyoffset, offset = y * this->width + x;
@@ -410,6 +458,9 @@ void FrameBuffer::printText_SM(RSFont *font, Point2D *coo, char *text, uint8_t c
     }
 }
 void FrameBuffer::blit(uint8_t *srcBuffer, int x, int y, int w, int h) {
+    if (this->hasHD()) {
+        this->hdCopyRect(x, y, w, h, srcBuffer, w, false, 0);
+    }
     int startRow = (y < 0) ? -y : 0;
     int startCol = (x < 0) ? -x : 0;
     int endCol   = (std::min)(w, this->width - x);
@@ -426,6 +477,9 @@ void FrameBuffer::blit(uint8_t *srcBuffer, int x, int y, int w, int h) {
     }
 }
 void FrameBuffer::blitWithMask(uint8_t *srcBuffer, int x, int y, int width, int height, uint8_t maxk) {
+    if (this->hasHD()) {
+        this->hdCopyRect(x, y, width, height, srcBuffer, width, true, maxk);
+    }
     int startRow = (y < 0) ? -y : 0;
     int startCol = (x < 0) ? -x : 0;
     int endCol   = (std::min)(width, this->width - x);
@@ -465,8 +519,12 @@ void FrameBuffer::blitWithMaskAndOffset(uint8_t *srcBuffer, int x, int y, int wi
         int len = endCol - startCol;
 
         for (int i = 0; i < len; ++i) {
-            if (src_row[i] != maxk)
+            if (src_row[i] != maxk) {
                 dst_row[i] = src_row[i] + offset;
+                if (this->hasHD()) {
+                    this->hdBlock(x + startCol + i, destRow, dst_row[i]);
+                }
+            }
         }
     }
 }
@@ -489,6 +547,11 @@ void FrameBuffer::blitLargeBuffer(uint8_t *srcBuffer, int srcWidth, int srcHeigh
             int span_start = i;
             while (i < len && src_row[i] != 255) i++;
             memcpy(dst_row + span_start, src_row + span_start, i - span_start);
+            if (this->hasHD()) {
+                for (int k = span_start; k < i; k++) {
+                    this->hdBlock(destX + startCol + k, destY + row, dst_row[k]);
+                }
+            }
         }
     }
 }
@@ -512,4 +575,189 @@ int32_t FrameBuffer::getTextWidth(RSFont *font, std::string &text) {
         w += s->GetWidth() + 2 - 1;
     }
     return w;
+}
+
+// ---------------------------------------------------------------------------
+// HD shadow
+// ---------------------------------------------------------------------------
+void FrameBuffer::setHDScale(int scale, bool resync) {
+    if (scale <= 1) {
+        this->hd_active = false;
+        return;
+    }
+    if (this->hd == nullptr || this->hd_scale != scale) {
+        delete this->hd;
+        this->hd = new FrameBuffer(this->width * scale, this->height * scale);
+        this->hd_scale = scale;
+        this->hd->clear();
+    }
+    if (this->hd_scratch == nullptr || this->hd_scratch_size != this->width * this->height) {
+        delete[] this->hd_scratch;
+        this->hd_scratch_size = this->width * this->height;
+        this->hd_scratch = new uint8_t[this->hd_scratch_size];
+        memset(this->hd_scratch, 255, this->hd_scratch_size);
+    }
+    if (!this->hd_active) {
+        // The HD shadow was not following while off: resynchronise it.
+        this->hd_active = true;
+        if (resync) {
+            this->hdCopyRect(0, 0, this->width, this->height, this->framebuffer, this->width, false, 0);
+        }
+    }
+}
+
+void FrameBuffer::hdBlock(int x, int y, uint8_t color) {
+    if (x < 0 || x >= this->width || y < 0 || y >= this->height) {
+        return;
+    }
+    const int s = this->hd_scale;
+    uint8_t *row = this->hd->framebuffer + (size_t)(y * s) * this->hd->width + x * s;
+    for (int j = 0; j < s; j++) {
+        memset(row, color, s);
+        row += this->hd->width;
+    }
+}
+
+// Enlarges the pixels of src (logical size) that land in this framebuffer.
+void FrameBuffer::hdCopyRect(int x, int y, int w, int h, const uint8_t *src, int srcPitch, bool useMask, uint8_t mask) {
+    if (src == nullptr) {
+        return;
+    }
+    int r0 = (std::max)(0, -y);
+    int r1 = (std::min)(h, this->height - y);
+    int c0 = (std::max)(0, -x);
+    int c1 = (std::min)(w, this->width - x);
+    for (int r = r0; r < r1; r++) {
+        const uint8_t *srow = src + (size_t)r * srcPitch;
+        for (int c = c0; c < c1; c++) {
+            uint8_t v = srow[c];
+            if (useMask && v == mask) {
+                continue;
+            }
+            this->hdBlock(x + c, y + r, v);
+        }
+    }
+}
+
+// Bresenham line on the HD grid. Logical coordinates are mapped to the centre
+// of their HD block, the clip box and the dash pattern keep their logical size.
+void FrameBuffer::hdLine(int x1, int y1, int x2, int y2, uint8_t color, int bx1, int bx2, int by1, int by2, int skip, int thickness) {
+    const int s = this->hd_scale;
+    FrameBuffer *dst = this->hd;
+    if (thickness <= 0) {
+        thickness = this->hd_line_thickness > 0 ? this->hd_line_thickness : (std::max)(1, (s + 1) / 2);
+    }
+    if (skip < 1) {
+        skip = 1;
+    }
+    int hx1 = x1 * s + s / 2, hy1 = y1 * s + s / 2;
+    int hx2 = x2 * s + s / 2, hy2 = y2 * s + s / 2;
+    int hbx1 = (std::max)(0, bx1 * s), hbx2 = (std::min)(dst->width - 1, bx2 * s + s - 1);
+    int hby1 = (std::max)(0, by1 * s), hby2 = (std::min)(dst->height - 1, by2 * s + s - 1);
+    if (hbx1 > hbx2 || hby1 > hby2) {
+        return;
+    }
+    const int lo = -(thickness / 2);
+    const int hi = lo + thickness;
+    int dx = abs(hx2 - hx1), sx = hx1 < hx2 ? 1 : -1;
+    int dy = -abs(hy2 - hy1), sy = hy1 < hy2 ? 1 : -1;
+    int err = dx + dy;
+    int step = 0;
+    int px = hx1, py = hy1;
+    while (true) {
+        if (((step / s) % skip) == 0) {
+            int xa = (std::max)(px + lo, hbx1), xb = (std::min)(px + hi - 1, hbx2);
+            int ya = (std::max)(py + lo, hby1), yb = (std::min)(py + hi - 1, hby2);
+            for (int yy = ya; yy <= yb; yy++) {
+                if (xb >= xa) {
+                    memset(dst->framebuffer + (size_t)yy * dst->width + xa, color, xb - xa + 1);
+                }
+            }
+        }
+        if (px == hx2 && py == hy2) {
+            break;
+        }
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; px += sx; }
+        if (e2 <= dx) { err += dx; py += sy; }
+        step++;
+    }
+}
+
+void FrameBuffer::hdEllipse(int x, int y, int rx, int ry, uint8_t color) {
+    const int s = this->hd_scale;
+    int thickness = this->hd_line_thickness > 0 ? this->hd_line_thickness : (std::max)(1, (s + 1) / 2);
+    int cx = x * s + s / 2;
+    int cy = y * s + s / 2;
+    int lo = -(thickness / 2);
+    for (int d = lo; d < lo + thickness; d++) {
+        int hrx = rx * s + d;
+        int hry = ry * s + d;
+        if (hrx > 0 && hry > 0) {
+            this->hd->ellipse(cx, cy, hrx, hry, color);
+        }
+    }
+}
+
+// Expands the shape a second time into a scratch buffer of logical size and
+// copies its pixels enlarged into the HD shadow. Only the rows the shape can
+// touch are scanned and cleaned again.
+void FrameBuffer::hdShape(RLEShape *shape, bool withBox, int bx1, int bx2, int by1, int by2) {
+    if (this->hd_scratch == nullptr) {
+        return;
+    }
+    size_t byteRead = 0;
+    shape->buffer_size.x = this->width;
+    shape->buffer_size.y = this->height;
+    if (withBox) {
+        shape->ExpandWithBox(this->hd_scratch, &byteRead, bx1, bx2, by1, by2);
+    } else {
+        shape->Expand(this->hd_scratch, &byteRead);
+    }
+    // Generous range: RLE fragments are placed relative to topDist and may
+    // wrap to the next row, so take one shape height of margin on each side.
+    const int h = (std::max)(1, shape->GetHeight());
+    int y0 = shape->position.y - h - 2;
+    int y1 = shape->position.y + 2 * h + 2;
+    y0 = (std::max)(0, y0);
+    y1 = (std::min)(this->height - 1, y1);
+    for (int yy = y0; yy <= y1; yy++) {
+        uint8_t *row = this->hd_scratch + (size_t)yy * this->width;
+        for (int xx = 0; xx < this->width; xx++) {
+            if (row[xx] != 255) {
+                this->hdBlock(xx, yy, row[xx]);
+                row[xx] = 255;
+            }
+        }
+    }
+}
+
+void FrameBuffer::blit(FrameBuffer *src, int x, int y) {
+    if (src == nullptr) {
+        return;
+    }
+    if (this->hasHD() && src->hasHD() && src->hd_scale == this->hd_scale) {
+        const int s = this->hd_scale;
+        this->hd_active = false;
+        this->blit(src->framebuffer, x, y, src->width, src->height);
+        this->hd_active = true;
+        this->hd->blit(src->hd->framebuffer, x * s, y * s, src->hd->width, src->hd->height);
+        return;
+    }
+    this->blit(src->framebuffer, x, y, src->width, src->height);
+}
+
+void FrameBuffer::blitWithMask(FrameBuffer *src, int x, int y, uint8_t mask) {
+    if (src == nullptr) {
+        return;
+    }
+    if (this->hasHD() && src->hasHD() && src->hd_scale == this->hd_scale) {
+        const int s = this->hd_scale;
+        this->hd_active = false;
+        this->blitWithMask(src->framebuffer, x, y, src->width, src->height, mask);
+        this->hd_active = true;
+        this->hd->blitWithMask(src->hd->framebuffer, x * s, y * s, src->hd->width, src->hd->height, mask);
+        return;
+    }
+    this->blitWithMask(src->framebuffer, x, y, src->width, src->height, mask);
 }

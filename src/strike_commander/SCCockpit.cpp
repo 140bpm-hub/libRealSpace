@@ -1484,6 +1484,13 @@ void SCCockpit::Render(CockpitFace face) {
     VGA.wide_screen = false;
     static int frame_count = 0;
     fb = VGA.getFrameBuffer();
+    // HD cockpit: everything drawn this frame is mirrored in an HD shadow
+    // (sharp HUD, radar and instruments). The game logic still uses 320x200.
+    const int hd_scale = VGA.cockpitHDScale();
+    fb->setHDScale(hd_scale, false);
+    if (this->hud_framebuffer != nullptr) {
+        this->hud_framebuffer->setHDScale(hd_scale, false);
+    }
     fb->clear();
     if (debug_print) {
         debug_framebuffer->clear();
@@ -1498,8 +1505,7 @@ void SCCockpit::Render(CockpitFace face) {
                     this->hud->small_hud->HINF->center_x - this->hud_framebuffer->width / 2,
                     this->hud->small_hud->HINF->center_y - this->hud_framebuffer->height / 2
                 };
-                fb->blit(this->hud_framebuffer->framebuffer, hud_pos.x, hud_pos.y , this->hud_framebuffer->width,
-                            this->hud_framebuffer->height);
+                fb->blit(this->hud_framebuffer, hud_pos.x, hud_pos.y);
             }
 
         }
@@ -1511,7 +1517,7 @@ void SCCockpit::Render(CockpitFace face) {
                     this->hud->large_hud->HINF->center_x - this->hud_framebuffer->width / 2,
                     this->hud->large_hud->HINF->center_y - this->hud_framebuffer->height / 2
                 };
-                fb->blit(this->hud_framebuffer->framebuffer, hud_pos.x, hud_pos.y , this->hud_framebuffer->width, this->hud_framebuffer->height);
+                fb->blit(this->hud_framebuffer, hud_pos.x, hud_pos.y);
             }
         }
         if (!this->hit_animation_playing) {
@@ -1680,6 +1686,12 @@ void SCCockpit::Render(CockpitFace face) {
         VGA.getFrameBuffer()->blitWithMask(debug_framebuffer->framebuffer, 0, 0, debug_framebuffer->width, debug_framebuffer->height,255);
     }
     VGA.vSync();
+    // The VGA framebuffer is shared with menus and scenes: HD only for the cockpit.
+    fb->setHDScale(1);
+    if (this->hud_framebuffer != nullptr) {
+        // The 3D cockpit reads the 320x200 HUD only, no need to keep the HD copy.
+        this->hud_framebuffer->setHDScale(1);
+    }
     VGA.upscale = upscale;
     VGA.wide_screen = wide_screen;
 }

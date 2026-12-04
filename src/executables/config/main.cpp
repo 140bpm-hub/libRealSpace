@@ -67,6 +67,7 @@ int main(int argc, char* argv[]) {
     bool fx_fxaa         = config.getBool("Video", "fx_fxaa", true);
     bool widescreen_ambilight = config.getBool("Video", "widescreen_ambilight", true);
     int ambilight_sample_width = config.getInt("Video", "ambilight_sample_width", 1);
+    int hd_cockpit_scale = config.getInt("Video", "hd_cockpit_scale", 0);
     int terrain_shadow_lift = config.getInt("Game", "terrain_shadow_lift", 8);
     int terrain_shadow_range = config.getInt("Game", "terrain_shadow_range", 35);
     bool terrain_flat = config.getBool("Game", "terrain_flat", false);
@@ -185,6 +186,7 @@ int main(int argc, char* argv[]) {
                     ImGui::Checkbox(_labelPrefix("Super Eagle 2x").c_str(),&super_eagle_2x);
                     ImGui::Checkbox(_labelPrefix("Widescreen Ambilight").c_str(), &widescreen_ambilight);
                     ImGui::SliderInt(_labelPrefix("Ambilight Sample Width").c_str(), &ambilight_sample_width, 1, 10);
+                    ImGui::SliderInt(_labelPrefix("HD Cockpit Scale (0=auto, 1=off)").c_str(), &hd_cockpit_scale, 0, 8);
 
                 }
                 if (ImGui::CollapsingHeader("Input", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -217,6 +219,7 @@ int main(int argc, char* argv[]) {
                     config.setBool("Video",  "fx_fxaa",          fx_fxaa);
                     config.setBool("Video",  "widescreen_ambilight", widescreen_ambilight);
                     config.setInt ("Video",  "ambilight_sample_width", ambilight_sample_width);
+                    config.setInt ("Video",  "hd_cockpit_scale", hd_cockpit_scale);
                     config.setInt ("Game",   "terrain_shadow_lift", terrain_shadow_lift);
                     config.setInt ("Game",   "terrain_shadow_range", terrain_shadow_range);
                     config.setBool("Game",   "terrain_flat", terrain_flat);
