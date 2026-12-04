@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #ifdef _WIN32
 #include <Windows.h>
 #endif
@@ -40,6 +41,20 @@ private:
     int side_buffer_w{0};
     int side_buffer_h{0};
 
+    // --- HD cockpit ---
+    // Video/hd_cockpit_scale: 0 = automatic (from the window height), 1 = off, n = fixed factor.
+    int hd_cockpit_scale_cfg{0};
+    std::vector<Texel> hd_data;
+
+    // --- Vector HUD overlay (one frame) ---
+    FrameBuffer *hud_overlay{nullptr};
+    int hud_overlay_x{0};
+    int hud_overlay_y{0};
+    std::vector<float> hud_rgba;  // premultiplied HUD colour + alpha (HD size)
+    std::vector<float> hud_glow;  // blurred copy for the glow
+    std::vector<float> hud_tmp;
+    void composeHudOverlay(Texel *dst, int dstW, int dstH, int scale, const Texel *lut);
+
 public:
     bool upscale{false};
     bool wide_screen{false};
@@ -78,6 +93,17 @@ public:
     void vSync(void);
     void fadeOut(int steps = 10, int delayMs = 50);
     FrameBuffer* getFrameBuffer(void){ return frameBuffer;};
+    // Factor of the HD shadow used by the 2D cockpit (1 = off).
+    int cockpitHDScale(void) const;
+
+    // Vector HUD: smooth outlines, anti-aliasing (2x2 supersampling) and glow.
+    bool hud_vector{true};
+    float hud_glow_strength{0.35f};
+    // Antialiasing factor of the HUD shadow, relative to the screen HD scale.
+    int hudSupersampling(void) const { return this->hud_vector ? 2 : 1; }
+    // Shows fb (with an HD shadow of hudSupersampling() x the screen scale) at
+    // x, y (320x200 coordinates) behind every opaque pixel of the next vSync.
+    void setHudOverlay(FrameBuffer *fb, int x, int y) { hud_overlay = fb; hud_overlay_x = x; hud_overlay_y = y; }
 
     void ajusterContraste(float facteur);
     void ajusterLuminosite(float facteur);
