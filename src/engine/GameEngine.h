@@ -137,6 +137,9 @@ public:
 
     bool direct_mouse_control{false};
     bool let_mouse_escape{false};
+    // size VGA and Renderer were last given (GameEngine::init, then pumpEvents on resize)
+    int lastScreenWidth{0};
+    int lastScreenHeight{0};
     GameEngine();
     ~GameEngine();
     

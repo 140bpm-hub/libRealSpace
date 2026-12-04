@@ -36,6 +36,8 @@ void GameEngine::init() {
     int height = config.getInt("Window", "height", 800);
     VGA.init(width,height);
     Renderer.init(width,height);
+    this->lastScreenWidth = width;
+    this->lastScreenHeight = height;
     // Load the Mouse Cursor
     Mouse.init();
     // Crée le clavier (abstraction)
@@ -257,13 +259,11 @@ void GameEngine::pumpEvents(void) {
 
     // Met à jour tout (Keyboard encapsule InputActionSystem/EventManager)
     m_keyboard->update();
-    // a resize event may have changed the screen size during update(): pass it on only when it
-    // changed, so screens that size the renderer themselves (VR) are left alone otherwise
-    static int lastScreenWidth = Screen->width;
-    static int lastScreenHeight = Screen->height;
-    if (Screen->width != lastScreenWidth || Screen->height != lastScreenHeight) {
-        lastScreenWidth = Screen->width;
-        lastScreenHeight = Screen->height;
+    // pass the screen size on when it differs from what VGA and Renderer were last given (a resize,
+    // also one during loading); screens that size the renderer themselves (VR) are left alone otherwise
+    if (Screen->width != this->lastScreenWidth || Screen->height != this->lastScreenHeight) {
+        this->lastScreenWidth = Screen->width;
+        this->lastScreenHeight = Screen->height;
         VGA.resize(Screen->width, Screen->height);
         Renderer.resize(Screen->width, Screen->height);
     }
