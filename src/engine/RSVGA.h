@@ -15,6 +15,8 @@
 #include "RSScreen.h"
 #include "Texture.h"
 #include "FrameBuffer.h"
+#include <string>
+#include <vector>
 
 #define sgn(x) ((x<0)?-1:((x>0)?1:0))
 
@@ -92,4 +94,21 @@ public:
     uint8_t tintG = 0;
     uint8_t tintB = 0;
     float tintIntensity = 0.0f;
+
+    // --- 2D scaling filter and HD replacement ---
+    // Used whenever upscale is true (menus, scenes, conversations; the cockpit switches
+    // upscale off). Video/scale_filter in config.ini.
+    enum ScaleFilter { FILTER_NEAREST = 0, FILTER_LINEAR, FILTER_SHARP, FILTER_SMOOTH, FILTER_EAGLE };
+    ScaleFilter scale_filter{FILTER_EAGLE};
+    static ScaleFilter parseScaleFilter(const std::string &name, ScaleFilter fallback);
+    // Integer prescale factor used by FILTER_SHARP for a 4:3 picture of the given height.
+    static int sharpFactor(int viewHeight);
+
+private:
+    bool linear_display{false};
+    std::vector<uint32_t> filter_buffer;
+    std::vector<uint32_t> filter_buffer2;
+    std::vector<uint8_t> hd_canvas;
+    void present(void);
+public:
 };

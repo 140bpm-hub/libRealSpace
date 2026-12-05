@@ -75,4 +75,7 @@ public:
     int32_t GetBottom(void) { return botDist; }
     void SetColorOffset(uint8_t offset) { this->colorOffset = offset; }
     void SetColorReplacement(uint8_t replacement) { this->colorReplacement = replacement; }
+    // Decoded pixels (GetWidth() x GetHeight(), 255 = transparent) when uncompressed is true.
+    const uint8_t *GetExpandedPixels(void) const { return this->expand_buffer; }
+    bool HasColorChange(void) const { return this->colorOffset != 0 || this->colorReplacement != 0; }
 };

@@ -1,5 +1,23 @@
 #include "precomp.h"
 #include "FrameBuffer.h"
+#include "HDReplace.h"
+
+// HD replacement (HDReplace.h): tell it which shape a pixel comes from. Only shapes that
+// are drawn unchanged (no colour offset or replacement) can be replaced.
+static void hdTrackShape(FrameBuffer *fb, RLEShape *shape, int cx1, int cx2, int cy1, int cy2) {
+    HDReplace &hd = HDReplace::instance();
+    if (!hd.tracking() || shape == nullptr || !shape->uncompressed || shape->GetExpandedPixels() == nullptr ||
+        shape->HasColorChange()) {
+        return;
+    }
+    const int w = shape->GetWidth();
+    const int h = shape->GetHeight();
+    if (w <= 0 || h <= 0 || w > 322 || h > 204) {
+        return;
+    }
+    hd.onShapeDrawn(fb->framebuffer, fb->width, fb->height, shape->GetExpandedPixels(), w, h, shape->position.x,
+                    shape->position.y, cx1, cx2, cy1, cy2);
+}
 
 FrameBuffer::FrameBuffer(int w, int h) {
     this->framebuffer = new uint8_t[w * h]();
@@ -9,19 +27,28 @@ FrameBuffer::FrameBuffer(int w, int h) {
 FrameBuffer::~FrameBuffer() {
     if (this->framebuffer == nullptr)
         return;
+    HDReplace::instance().onRelease(this->framebuffer);
     delete (this->framebuffer);
     this->framebuffer = nullptr;
     this->width = 0;
     this->height = 0;
 }
-void FrameBuffer::clear() { memset(this->framebuffer, 255, this->width * this->height); }
-void FrameBuffer::fillWithColor(uint8_t color) { memset(this->framebuffer, color, this->width * this->height); }
+void FrameBuffer::clear() {
+    memset(this->framebuffer, 255, this->width * this->height);
+    HDReplace::instance().onClear(this->framebuffer);
+}
+void FrameBuffer::fillWithColor(uint8_t color) {
+    memset(this->framebuffer, color, this->width * this->height);
+    HDReplace::instance().onClear(this->framebuffer);
+}
 bool FrameBuffer::drawShape(RLEShape *shape) {
     if (shape != nullptr) {
         size_t byteRead = 0;
         shape->buffer_size.x = this->width;
         shape->buffer_size.y = this->height;
-        return shape->Expand(this->framebuffer, &byteRead);
+        bool error = shape->Expand(this->framebuffer, &byteRead);
+        hdTrackShape(this, shape, 0, this->width - 1, 0, this->height - 1);
+        return error;
     }
     return (false);
 }
@@ -30,7 +57,10 @@ bool FrameBuffer::drawShapeWithBox(RLEShape *shape, int bx1, int bx2, int by1, i
         size_t byteRead = 0;
         shape->buffer_size.x = this->width;
         shape->buffer_size.y = this->height;
-        return shape->ExpandWithBox(this->framebuffer, &byteRead, bx1, bx2, by1, by2);
+        bool error = shape->ExpandWithBox(this->framebuffer, &byteRead, bx1, bx2, by1, by2);
+        hdTrackShape(this, shape, bx1 + shape->GetLeft(), bx2 + shape->GetLeft(), by1 + shape->GetTop(),
+                     by2 + shape->GetTop());
+        return error;
     }
     return (false);
 }
@@ -410,6 +440,7 @@ void FrameBuffer::printText_SM(RSFont *font, Point2D *coo, char *text, uint8_t c
     }
 }
 void FrameBuffer::blit(uint8_t *srcBuffer, int x, int y, int w, int h) {
+    HDReplace::instance().onBlit(this->framebuffer, this->width, this->height, srcBuffer, w, h, 0, 0, x, y, w, h, -1);
     int startRow = (y < 0) ? -y : 0;
     int startCol = (x < 0) ? -x : 0;
     int endCol   = (std::min)(w, this->width - x);
@@ -426,6 +457,8 @@ void FrameBuffer::blit(uint8_t *srcBuffer, int x, int y, int w, int h) {
     }
 }
 void FrameBuffer::blitWithMask(uint8_t *srcBuffer, int x, int y, int width, int height, uint8_t maxk) {
+    HDReplace::instance().onBlit(this->framebuffer, this->width, this->height, srcBuffer, width, height, 0, 0, x, y,
+                                 width, height, maxk);
     int startRow = (y < 0) ? -y : 0;
     int startCol = (x < 0) ? -x : 0;
     int endCol   = (std::min)(width, this->width - x);
@@ -450,6 +483,8 @@ void FrameBuffer::blitWithMask(uint8_t *srcBuffer, int x, int y, int width, int 
     }
 }
 void FrameBuffer::blitWithMaskAndOffset(uint8_t *srcBuffer, int x, int y, int width, int height, uint8_t maxk, uint8_t offset) {
+    HDReplace::instance().onBlit(this->framebuffer, this->width, this->height, srcBuffer, width, height, 0, 0, x, y,
+                                 width, height, maxk);
     int startRow = (y < 0) ? -y : 0;
     int startCol = (x < 0) ? -x : 0;
     int endCol   = (std::min)(width, this->width - x);
@@ -471,6 +506,8 @@ void FrameBuffer::blitWithMaskAndOffset(uint8_t *srcBuffer, int x, int y, int wi
     }
 }
 void FrameBuffer::blitLargeBuffer(uint8_t *srcBuffer, int srcWidth, int srcHeight, int srcX, int srcY, int destX, int destY, int width, int height) {
+    HDReplace::instance().onBlit(this->framebuffer, this->width, this->height, srcBuffer, srcWidth, srcHeight, srcX,
+                                 srcY, destX, destY, width, height, 255);
     int startCol = (std::max)({0, -srcX, -destX});
     int endCol   = (std::min)({width, srcWidth - srcX, this->width - destX});
     if (endCol <= startCol) return;

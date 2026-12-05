@@ -34,3 +34,6 @@ out/
 CMakeFiles
 .clang-uml
 GAMEFLOW.IFF
+
+# HD packs, dumps and extracted images are made from the user's own game copy: never commit them
+assets/hdpack/
