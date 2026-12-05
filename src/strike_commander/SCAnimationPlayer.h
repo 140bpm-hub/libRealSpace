@@ -72,6 +72,11 @@ protected:
     int spriteLast(MIDGAME_SHOT_SPRITE *sprt);
     uint32_t fade_start{0};
     bool fade_done{false};
+    // Subtitle of the spoken line that plays (subtitle catalogue, key voc.<archive>.<entry>), shown while it plays.
+    std::string voice_subtitle;
+    void startVoiceSubtitle(MIDGAME_SHOT_SOUND *sound);
+    void drawVoiceSubtitle(MIDGAME_SHOT *shot);
+    uint8_t nearestColor(int r, int g, int b);
 public:
 
     bool pause{false};

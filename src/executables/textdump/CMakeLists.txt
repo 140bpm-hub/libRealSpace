@@ -1,0 +1,15 @@
+# neosc_textdump: writes the subtitle catalogue template (and optionally the midgame voices as WAV) from SC.DAT.
+# Run it from the game folder (next to SC.DAT and assets/); see doc/SUBTITLES.md.
+file (GLOB TD_SOURCE "*.cpp")
+file (GLOB TD_HEADER "*.h")
+add_executable (neosc_textdump ${TD_SOURCE} ${TD_HEADER})
+target_include_directories(neosc_textdump PUBLIC ${SC_INCLUDES})
+target_include_directories(neosc_textdump PUBLIC ${SDL2_INCLUDE_DIRS})
+target_include_directories(neosc_textdump PUBLIC ${OPENGL_INCLUDE_DIR})
+target_link_libraries(neosc_textdump PRIVATE strike_commander engine realspace commons)
+target_link_libraries(neosc_textdump PUBLIC ${SDL2_LIBRARIES})
+target_link_libraries(neosc_textdump PRIVATE imgui::imgui )
+target_link_libraries(neosc_textdump PUBLIC ${OPENGL_LIBRARIES})
+if(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+    target_link_options(neosc_textdump PRIVATE "-Wl,-no_fixup_chains")
+endif()
