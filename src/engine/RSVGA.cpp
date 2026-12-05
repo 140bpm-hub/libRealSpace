@@ -11,6 +11,7 @@
 #include "../realspace/RSImage.h"
 #include "../realspace/RSPalette.h"
 #include "SDL2/SDL_opengl_glext.h"
+#include "HDReplace.h"
 // Ajouter après la fonction applyEagle2x existante
 static inline uint8_t clampu8i(int v) {
     return (uint8_t)((v < 0) ? 0 : (v > 255 ? 255 : v));
@@ -226,6 +227,46 @@ void RSVGA::init(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    // 2D scaling filter: scale_filter wins, otherwise the old super_eagle_2x switch.
+    ScaleFilter legacy = this->upscale ? FILTER_EAGLE : FILTER_NEAREST;
+    this->scale_filter = parseScaleFilter(config.getString("Video", "scale_filter", ""), legacy);
+
+    // HD replacement of 2D images (menus, scenes, conversations) from PNG packs.
+    bool hd_replace = config.getBool("Video", "hd_replace", false);
+    std::string hd_dir = config.getString("Video", "hd_pack_dir", "./assets/hdpack");
+    bool hd_dump = config.getBool("Video", "hd_dump", false);
+    std::string dump_dir = hd_dir + "/_dump";
+    if (const char *env = getenv("NEOSC_HD_DUMP")) {
+        if (env[0] != '\0' && strcmp(env, "0") != 0) {
+            hd_dump = true;
+            if (strcmp(env, "1") != 0) {
+                dump_dir = env;
+            }
+        }
+    }
+    HDReplace::instance().configure(hd_replace, hd_dir, hd_dump, dump_dir, config.getInt("Video", "hd_scale", 4));
+    // upscale = "the 2D picture may be filtered" (the cockpit switches it off for itself).
+    this->upscale = this->scale_filter != FILTER_NEAREST || HDReplace::instance().tracking();
+}
+
+RSVGA::ScaleFilter RSVGA::parseScaleFilter(const std::string &name, ScaleFilter fallback) {
+    std::string n;
+    for (char c : name) {
+        n += (char)tolower((unsigned char)c);
+    }
+    if (n == "nearest" || n == "off" || n == "0") return FILTER_NEAREST;
+    if (n == "linear" || n == "bilinear") return FILTER_LINEAR;
+    if (n == "sharp" || n == "sharp_bilinear") return FILTER_SHARP;
+    if (n == "smooth" || n == "scale4x") return FILTER_SMOOTH;
+    if (n == "eagle" || n == "super_eagle") return FILTER_EAGLE;
+    return fallback;
+}
+
+int RSVGA::sharpFactor(int viewHeight) {
+    // 320x200 is shown as 4:3: vertically height/200, horizontally height/240 per pixel.
+    int k = viewHeight / 240;
+    return (std::max)(1, (std::min)(8, k));
 }
 
 void RSVGA::activate(void) {
@@ -328,7 +369,7 @@ void RSVGA::displayBuffer(uint32_t *buffer, int bufferWidth, int bufferHeight) {
     glBindTexture(GL_TEXTURE_2D, textureID);
 
     // La texture principale est téléversée une seule fois par frame.
-    if (this->upscale) {
+    if (this->linear_display) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     } else {
@@ -431,7 +472,7 @@ void RSVGA::displayBuffer(uint32_t *buffer, int bufferWidth, int bufferHeight) {
     }
 
     // La texture principale est téléversée une seule fois par frame.
-    if (this->upscale) {
+    if (this->linear_display) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     } else {
@@ -482,11 +523,77 @@ void RSVGA::vSync(void) {
     for (size_t i = 0; i < 320 * 200; i++) {
         *dst++ = lut[src[i]];
     }
-    if (this->upscale) {
-        applySuperEagle2x((uint32_t *)data, upscaled_framebuffer, 320, 200);
-        displayBuffer(upscaled_framebuffer, 640, 400);
-    } else {
+    this->present();
+}
+
+// Shows data (320x200 RGBA) with the selected filter, or the HD picture when an HD pack
+// replaces something on screen.
+void RSVGA::present(void) {
+    if (!this->upscale) {
+        this->linear_display = false;
         displayBuffer((uint32_t *)data, 320, 200);
+        return;
+    }
+    Texel lut[256];
+    memcpy(lut, palette.colors, sizeof(lut));
+    lut[255].a = 0;
+    if (HDReplace::instance().compose(frameBuffer->framebuffer, 320, 200, (const uint8_t *)lut, this->hd_canvas)) {
+        const int s = HDReplace::instance().scale();
+        this->linear_display = true;
+        displayBuffer((uint32_t *)this->hd_canvas.data(), 320 * s, 200 * s);
+        return;
+    }
+    switch (this->scale_filter) {
+    case FILTER_NEAREST:
+        this->linear_display = false;
+        displayBuffer((uint32_t *)data, 320, 200);
+        break;
+    case FILTER_LINEAR:
+        this->linear_display = true;
+        displayBuffer((uint32_t *)data, 320, 200);
+        break;
+    case FILTER_SHARP: {
+        // Sharp bilinear: enlarge by the largest whole factor without filtering, the GPU
+        // filters only the last fraction. Pixels stay crisp and evenly sized.
+        const int k = sharpFactor((std::min)(this->height, this->width * 3 / 4));
+        this->linear_display = true;
+        if (k <= 1) {
+            displayBuffer((uint32_t *)data, 320, 200);
+            break;
+        }
+        const int w = 320 * k;
+        this->filter_buffer.resize((size_t)w * 200 * k);
+        const uint32_t *src = (const uint32_t *)data;
+        for (int y = 0; y < 200; y++) {
+            uint32_t *row = &this->filter_buffer[(size_t)y * k * w];
+            for (int x = 0; x < 320; x++) {
+                const uint32_t c = src[y * 320 + x];
+                for (int i = 0; i < k; i++) {
+                    row[x * k + i] = c;
+                }
+            }
+            for (int j = 1; j < k; j++) {
+                memcpy(row + (size_t)j * w, row, (size_t)w * sizeof(uint32_t));
+            }
+        }
+        displayBuffer(this->filter_buffer.data(), w, 200 * k);
+        break;
+    }
+    case FILTER_SMOOTH:
+        // Scale2x twice (= Scale4x): rounds diagonals and curves without blurring flat areas.
+        this->filter_buffer.resize(640 * 400);
+        this->filter_buffer2.resize(1280 * 800);
+        applyEagle2x((uint32_t *)data, this->filter_buffer.data(), 320, 200);
+        applyEagle2x(this->filter_buffer.data(), this->filter_buffer2.data(), 640, 400);
+        this->linear_display = true;
+        displayBuffer(this->filter_buffer2.data(), 1280, 800);
+        break;
+    case FILTER_EAGLE:
+    default:
+        applySuperEagle2x((uint32_t *)data, upscaled_framebuffer, 320, 200);
+        this->linear_display = true;
+        displayBuffer(upscaled_framebuffer, 640, 400);
+        break;
     }
 }
 
