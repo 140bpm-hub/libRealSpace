@@ -34,3 +34,9 @@ out/
 CMakeFiles
 .clang-uml
 GAMEFLOW.IFF
+
+# Subtitle catalogues hold game text (copyright EA): only the test catalogue belongs in the repository.
+resources/lang/*
+!resources/lang/test.txt
+**/assets/lang/
+template.txt

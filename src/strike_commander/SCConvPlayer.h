@@ -31,6 +31,9 @@ public:
     bool group_scene{false};
     int talker{-1};
     std::string lip_text;
+    // Byte offset of the record of the line in the script: key of its translation (SubtitleKeys::conversation).
+    size_t text_offset{0};
+    bool has_text_offset{false};
     int figure_palette{-1};
     uint32_t duration{0};
     bool game_positions{false};
@@ -121,6 +124,8 @@ protected:
     std::vector<uint8_t> wing_pilots;
     void DrawText(void);
     std::string expandTextCodes(const std::string &raw);
+    // Text of the current line: translation from the subtitle catalogue if there is one, else the original.
+    std::string currentText(void);
     int txt_color{0};
     SCState &GameState = SCState::getInstance();
 public:
