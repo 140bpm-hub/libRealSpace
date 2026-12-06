@@ -45,15 +45,15 @@ TEST(FrameBufferHD, ShadowMatchesLogical) {
             if (v == 255) continue;
             set++;
             int lx = x / 4, ly = y / 4;
-            bool near = false;
-            for (int dy = -2; dy <= 2 && !near; dy++)
-                for (int dx = -2; dx <= 2 && !near; dx++) {
+            bool isNear = false;
+            for (int dy = -2; dy <= 2 && !isNear; dy++)
+                for (int dx = -2; dx <= 2 && !isNear; dx++) {
                     int xx = lx + dx, yy = ly + dy;
                     if (xx < 0 || yy < 0 || xx >= fb.width || yy >= fb.height) continue;
-                    near = fb.framebuffer[yy * fb.width + xx] != 255;
+                    isNear = fb.framebuffer[yy * fb.width + xx] != 255;
                 }
-            EXPECT_TRUE(near) << "HD pixel " << x << "," << y;
-            if (!near) return;
+            EXPECT_TRUE(isNear) << "HD pixel " << x << "," << y;
+            if (!isNear) return;
         }
     }
     EXPECT_GT(set, 0);
