@@ -46,8 +46,8 @@ ui.accept_mission = Auftrag annehmen
 * Keys: `conv.<conversation>.<byte offset of the line in the script>`, `conv2.*` for Tactical Operations' CONV2.PAK,
   `mid.<key>.<index>` for MIDGAMES.IFF, `voc.<voice archive>.<clip>` for midgame voices; Tactical Operations' keys
   start with `to.`.
-* Test mode: `*placeholder = [DE]` puts that mark before every text without a translation and shows
-  `[DE] <key>` for every spoken midgame line. `resources/lang/test.txt` is such a catalogue.
+* Test mode: `*placeholder = DE:` puts that mark before every text without a translation and shows
+  `DE: <key>` for every spoken midgame line. `resources/lang/test.txt` is such a catalogue.
 
 ## Making a catalogue: `neosc_textdump`
 

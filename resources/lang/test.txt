@@ -1,8 +1,9 @@
 # Test catalogue for the subtitle system (no game text).
 # Select it with [Language] subtitles = test in assets/config.ini, or "test" in the config tool.
-# Every conversation line is shown with a "[DE]" mark in front, every spoken midgame line as "[DE] <key>",
+# Every conversation line is shown with a "DE:" mark in front, every spoken midgame line as "DE: <key>",
 # so display, line breaks and timing can be checked before a real translation exists.
-*placeholder = [DE]
+*placeholder = DE:
 ui.accept_mission = Auftrag annehmen
 ui.reject_mission = Auftrag ablehnen
 ui.select_pilot = Waehle
+# The game fonts have no square brackets, so the mark is "DE:".
