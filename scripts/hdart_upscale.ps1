@@ -10,8 +10,13 @@
 #
 # The pictures come from the game data (rights: EA). Keep them on this PC,
 # never put them in a repository or share them.
+#
+# 3D cockpit: start once with hd_textures_dump = 1, then run with -Mode 3d
+# (assets\hdtex\dump3d -> assets\hdtex) and set hd_textures = 1.
 param(
     [string]$Game = "C:\dev\sc-run",
+    [ValidateSet("2d", "3d")]
+    [string]$Mode = "2d",
     [string]$Tools = "C:\dev\tools",
     # realesrgan-x4plus-anime suits drawn art, realesrgan-x4plus is the photo model
     [string]$Model = "realesrgan-x4plus-anime",
@@ -19,10 +24,15 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-$dump = Join-Path $Game "assets\hdtex\dump"
-$pack = Join-Path $Game "assets\hdtex\cockpit"
+if ($Mode -eq "3d") {
+    $dump = Join-Path $Game "assets\hdtex\dump3d"
+    $pack = Join-Path $Game "assets\hdtex"
+} else {
+    $dump = Join-Path $Game "assets\hdtex\dump"
+    $pack = Join-Path $Game "assets\hdtex\cockpit"
+}
 if (-not (Test-Path $dump)) {
-    throw "No dumped pictures in $dump. Start the game with hd_art_dump = true first."
+    throw "No dumped pictures in $dump. Start the game with hd_art_dump = true (2d) or hd_textures_dump = 1 (3d) first."
 }
 New-Item -ItemType Directory -Force -Path $pack | Out-Null
 

@@ -12,4 +12,7 @@ public:
 private:
     int replaceTextures();
     bool uploadReplacement(RSImage *image);
+    // [Video] hd_textures_dump = 1 writes every cockpit image as ./assets/hdtex/dump3d/NAME_WxH.png (to be upscaled).
+    int dumpTextures();
+    static std::string fileName(RSImage *image);
 };
