@@ -192,6 +192,7 @@ void RSVGA::init(int width, int height) {
     this->ambilight_sample_width = config.getInt("Video", "ambilight_sample_width", 12);
     this->hd_cockpit_scale_cfg = config.getInt("Video", "hd_cockpit_scale", 0);
     this->hud_vector = config.getBool("Video", "hud_vector", true);
+    this->cockpit_art_filter = config.getBool("Video", "cockpit_art_filter", true);
     this->hud_glow_strength = (std::max)(0, (std::min)(100, config.getInt("Video", "hud_glow", 35))) / 100.0f;
     
     RSPalette palette;

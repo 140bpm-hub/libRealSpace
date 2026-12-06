@@ -729,6 +729,10 @@ void FrameBuffer::hdShape(RLEShape *shape, bool withBox, int bx1, int bx2, int b
         this->hdSmoothRegion(y0, y1);
         return;
     }
+    if (this->hd_filter_art) {
+        this->hdFilteredRegion(shape, y0, y1);
+        return;
+    }
     for (int yy = y0; yy <= y1; yy++) {
         uint8_t *row = this->hd_scratch + (size_t)yy * this->width;
         for (int xx = 0; xx < this->width; xx++) {
@@ -772,8 +776,8 @@ void FrameBuffer::blitWithMask(FrameBuffer *src, int x, int y, uint8_t mask) {
 
 // Draws the pixels of the scratch buffer (rows y0..y1) into the HD shadow
 // with an interpolated outline, then cleans the scratch rows.
-void FrameBuffer::hdSmoothRegion(int y0, int y1) {
-    int minx = this->width, maxx = -1, miny = this->height, maxy = -1;
+bool FrameBuffer::hdScanRegion(int y0, int y1, int &minx, int &maxx, int &miny, int &maxy) {
+    minx = this->width; maxx = -1; miny = this->height; maxy = -1;
     for (int yy = y0; yy <= y1; yy++) {
         const uint8_t *row = this->hd_scratch + (size_t)yy * this->width;
         for (int xx = 0; xx < this->width; xx++) {
@@ -785,7 +789,12 @@ void FrameBuffer::hdSmoothRegion(int y0, int y1) {
             }
         }
     }
-    if (maxx < 0) {
+    return maxx >= 0;
+}
+
+void FrameBuffer::hdSmoothRegion(int y0, int y1) {
+    int minx, maxx, miny, maxy;
+    if (!this->hdScanRegion(y0, y1, minx, maxx, miny, maxy)) {
         return;
     }
     const int s = this->hd_scale;
@@ -838,4 +847,135 @@ void FrameBuffer::blitLogical(FrameBuffer *src, int x, int y) {
     this->hd_active = false;
     this->blit(src->framebuffer, x, y, src->width, src->height);
     this->hd_active = active;
+}
+
+namespace {
+// Scale2x / Scale3x (AdvMAME): enlarges a palette picture without inventing
+// colours, rounding the staircases of edges between two colours.
+void scale2x(const std::vector<uint8_t> &src, int w, int h, std::vector<uint8_t> &dst) {
+    dst.resize((size_t)w * 2 * h * 2);
+    auto P = [&](int x, int y) { x = (std::max)(0, (std::min)(w - 1, x)); y = (std::max)(0, (std::min)(h - 1, y)); return src[(size_t)y * w + x]; };
+    const int W = w * 2;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint8_t B = P(x, y - 1), D = P(x - 1, y), E = P(x, y), F = P(x + 1, y), H = P(x, y + 1);
+            uint8_t e0 = E, e1 = E, e2 = E, e3 = E;
+            if (B != H && D != F) {
+                e0 = D == B ? D : E;
+                e1 = B == F ? F : E;
+                e2 = D == H ? D : E;
+                e3 = H == F ? F : E;
+            }
+            dst[(size_t)(2 * y) * W + 2 * x] = e0;
+            dst[(size_t)(2 * y) * W + 2 * x + 1] = e1;
+            dst[(size_t)(2 * y + 1) * W + 2 * x] = e2;
+            dst[(size_t)(2 * y + 1) * W + 2 * x + 1] = e3;
+        }
+    }
+}
+void scale3x(const std::vector<uint8_t> &src, int w, int h, std::vector<uint8_t> &dst) {
+    dst.resize((size_t)w * 3 * h * 3);
+    auto P = [&](int x, int y) { x = (std::max)(0, (std::min)(w - 1, x)); y = (std::max)(0, (std::min)(h - 1, y)); return src[(size_t)y * w + x]; };
+    const int W = w * 3;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint8_t A = P(x - 1, y - 1), B = P(x, y - 1), C = P(x + 1, y - 1);
+            uint8_t D = P(x - 1, y), E = P(x, y), F = P(x + 1, y);
+            uint8_t G = P(x - 1, y + 1), H = P(x, y + 1), I = P(x + 1, y + 1);
+            uint8_t e[9] = {E, E, E, E, E, E, E, E, E};
+            if (B != H && D != F) {
+                e[0] = D == B ? D : E;
+                e[1] = (D == B && E != C) || (B == F && E != A) ? B : E;
+                e[2] = B == F ? F : E;
+                e[3] = (D == B && E != G) || (D == H && E != A) ? D : E;
+                e[5] = (B == F && E != I) || (H == F && E != C) ? F : E;
+                e[6] = D == H ? D : E;
+                e[7] = (D == H && E != I) || (H == F && E != G) ? H : E;
+                e[8] = H == F ? F : E;
+            }
+            for (int j = 0; j < 3; j++)
+                for (int i = 0; i < 3; i++)
+                    dst[(size_t)(3 * y + j) * W + 3 * x + i] = e[j * 3 + i];
+        }
+    }
+}
+}
+
+// Draws the scratch pixels (rows y0..y1) through the pixel-art filter.
+void FrameBuffer::hdFilteredRegion(RLEShape *shape, int y0, int y1) {
+    int minx, maxx, miny, maxy;
+    if (!this->hdScanRegion(y0, y1, minx, maxx, miny, maxy)) {
+        return;
+    }
+    const int s = this->hd_scale;
+    const int w = this->width;
+    // The key includes a hash of the pixels: animated shapes or colour
+    // offsets give a new entry instead of a stale picture.
+    uint64_t hash = 1469598103934665603ULL;
+    for (int yy = miny; yy <= maxy; yy++) {
+        const uint8_t *row = this->hd_scratch + (size_t)yy * w;
+        for (int xx = minx; xx <= maxx; xx++) {
+            hash = (hash ^ row[xx]) * 1099511628211ULL;
+        }
+    }
+    char keybuf[128];
+    snprintf(keybuf, sizeof(keybuf), "%p/%d/%d/%d/%d/%d/%d/%d/%llx", (void *)shape->data, shape->position.x, shape->position.y,
+             minx, miny, maxx, maxy, s, (unsigned long long)hash);
+    std::string key(keybuf);
+    auto it = this->hd_art_cache.find(key);
+    if (it == this->hd_art_cache.end()) {
+        if (this->hd_art_cache.size() > 2048) {
+            this->hd_art_cache.clear();
+        }
+        // Source with one transparent pixel of margin, so outer edges get rounded too.
+        const int sw = maxx - minx + 3, sh = maxy - miny + 3;
+        std::vector<uint8_t> a((size_t)sw * sh, 255), b;
+        for (int yy = miny; yy <= maxy; yy++) {
+            memcpy(&a[(size_t)(yy - miny + 1) * sw + 1], this->hd_scratch + (size_t)yy * w + minx, maxx - minx + 1);
+        }
+        int f = 1, cw = sw, ch = sh;
+        while (f < s) {
+            if (s % 3 == 0 && f * 3 <= s) {
+                scale3x(a, cw, ch, b);
+                cw *= 3; ch *= 3; f *= 3;
+            } else {
+                scale2x(a, cw, ch, b);
+                cw *= 2; ch *= 2; f *= 2;
+            }
+            a.swap(b);
+        }
+        HDArtEntry entry;
+        entry.x0 = minx * s;
+        entry.y0 = miny * s;
+        entry.w = (maxx - minx + 1) * s;
+        entry.h = (maxy - miny + 1) * s;
+        entry.pixels.resize((size_t)entry.w * entry.h);
+        for (int Y = 0; Y < entry.h; Y++) {
+            int sy = ((Y + s) * f + f / 2) / s;
+            sy = (std::min)(ch - 1, sy);
+            for (int X = 0; X < entry.w; X++) {
+                int sx = ((X + s) * f + f / 2) / s;
+                sx = (std::min)(cw - 1, sx);
+                entry.pixels[(size_t)Y * entry.w + X] = a[(size_t)sy * cw + sx];
+            }
+        }
+        it = this->hd_art_cache.emplace(key, std::move(entry)).first;
+    }
+    const HDArtEntry &e = it->second;
+    FrameBuffer *dst = this->hd;
+    for (int Y = 0; Y < e.h; Y++) {
+        int dy = e.y0 + Y;
+        if (dy < 0 || dy >= dst->height) continue;
+        const uint8_t *src = &e.pixels[(size_t)Y * e.w];
+        uint8_t *drow = dst->framebuffer + (size_t)dy * dst->width;
+        for (int X = 0; X < e.w; X++) {
+            int dx = e.x0 + X;
+            if (src[X] != 255 && dx >= 0 && dx < dst->width) {
+                drow[dx] = src[X];
+            }
+        }
+    }
+    for (int yy = miny; yy <= maxy; yy++) {
+        memset(this->hd_scratch + (size_t)yy * w + minx, 255, maxx - minx + 1);
+    }
 }

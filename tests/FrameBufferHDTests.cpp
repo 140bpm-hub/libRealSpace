@@ -170,3 +170,35 @@ TEST(FrameBufferHD, SmoothShapes) {
     EXPECT_EQ(fb.framebuffer[5 * 20 + 5], 7);
     EXPECT_EQ(fb.framebuffer[8 * 20 + 8], 7);
 }
+
+// Pixel-art filter: same colours only, rounded staircase, identical on the second (cached) draw.
+TEST(FrameBufferHD, ArtFilter) {
+    std::vector<uint8_t> data;
+    auto s16 = [&](int16_t v) { data.push_back(v & 0xFF); data.push_back((v >> 8) & 0xFF); };
+    // 4x4 lower-left triangle of colour 5.
+    s16(3); s16(0); s16(0); s16(3);
+    for (int y = 0; y < 4; y++) { s16((y + 1) << 1); s16(0); s16(y); for (int x = 0; x <= y; x++) data.push_back(5); }
+    s16(0);
+    RLEShape shape;
+    shape.init(data.data(), data.size());
+    Point2D pos = {4, 4};
+    shape.SetPosition(&pos);
+    FrameBuffer fb(16, 16);
+    fb.setHDScale(4, false);
+    fb.hd_filter_art = true;
+    fb.clear();
+    fb.drawShape(&shape);
+    FrameBuffer *hd = fb.getHD();
+    std::vector<uint8_t> first(hd->framebuffer, hd->framebuffer + hd->width * hd->height);
+    int changed = 0;
+    for (int y = 0; y < hd->height; y++)
+        for (int x = 0; x < hd->width; x++) {
+            uint8_t v = hd->framebuffer[y * hd->width + x];
+            ASSERT_TRUE(v == 5 || v == 255);
+            if (v != fb.framebuffer[(y / 4) * 16 + x / 4]) changed++;
+        }
+    EXPECT_GT(changed, 0); // edges are no longer plain blocks
+    fb.clear();
+    fb.drawShape(&shape);
+    EXPECT_EQ(0, memcmp(first.data(), hd->framebuffer, first.size()));
+}

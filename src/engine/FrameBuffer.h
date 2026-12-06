@@ -34,6 +34,15 @@ private:
     void hdEllipse(int x, int y, int rx, int ry, uint8_t color);
     void hdShape(RLEShape *shape, bool withBox, int bx1, int bx2, int by1, int by2);
     void hdSmoothRegion(int y0, int y1);
+    bool hdScanRegion(int y0, int y1, int &minx, int &maxx, int &miny, int &maxy);
+    void hdFilteredRegion(RLEShape *shape, int y0, int y1);
+    // Filtered bitmaps per (shape data, position, colour offset): the cockpit
+    // art is drawn every frame at the same place, the filter runs only once.
+    struct HDArtEntry {
+        int x0{0}, y0{0}, w{0}, h{0}; // HD rectangle
+        std::vector<uint8_t> pixels;  // 255 = transparent
+    };
+    std::unordered_map<std::string, HDArtEntry> hd_art_cache;
 public:
     uint8_t *framebuffer{nullptr};
     int width{0};
@@ -90,6 +99,9 @@ public:
     // smooth while straight strokes keep their width.
     bool hd_smooth_shapes{false}; // every shape (HUD symbols and text)
     bool hd_smooth_text{false};   // only text printed with printText*
+    // Pixel-art filter (Scale2x/Scale3x, palette exact) for the other
+    // bitmaps (cockpit art, instruments) when they are enlarged.
+    bool hd_filter_art{false};
     // Copies only the 320x200 picture, the HD shadow is left as it is.
     void blitLogical(FrameBuffer *src, int x, int y);
     // Blits another framebuffer; uses its HD shadow when both have one.

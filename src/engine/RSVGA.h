@@ -98,6 +98,8 @@ public:
 
     // Vector HUD: smooth outlines, anti-aliasing (2x2 supersampling) and glow.
     bool hud_vector{true};
+    // Pixel-art filter (Scale2x/3x) for the enlarged cockpit art.
+    bool cockpit_art_filter{true};
     float hud_glow_strength{0.35f};
     // Antialiasing factor of the HUD shadow, relative to the screen HD scale.
     int hudSupersampling(void) const { return this->hud_vector ? 2 : 1; }
