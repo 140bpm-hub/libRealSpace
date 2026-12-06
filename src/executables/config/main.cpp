@@ -7,6 +7,8 @@
 #include <SDL.h>
 #include <SDL_opengl.h>
 #include <string>
+#include <vector>
+#include <filesystem>
 
 static std::string _labelPrefix(const char* const label)
 {
@@ -85,6 +87,29 @@ int main(int argc, char* argv[]) {
     snprintf(soundfont, sizeof(soundfont), "%s", config.getString("Sound", "soundfont", "").c_str());
     char mt32_rom_dir[512];
     snprintf(mt32_rom_dir, sizeof(mt32_rom_dir), "%s", config.getString("Sound", "mt32_rom_dir", "./assets/mt32").c_str());
+    // [Language] : one entry per <lang_dir>/<code>.txt (made locally with neosc_textdump), first = original text.
+    std::string lang_dir = config.getString("Language", "lang_dir", "./assets/lang");
+    std::string current_lang = config.getString("Language", "subtitles", "");
+    bool midgame_subtitles = config.getBool("Language", "midgame_subtitles", true);
+    std::vector<std::string> languages = {""};
+    std::error_code lang_error;
+    if (std::filesystem::is_directory(lang_dir, lang_error)) {
+        for (const auto &file : std::filesystem::directory_iterator(lang_dir, lang_error)) {
+            if (file.path().extension() == ".txt" && file.path().stem() != "template") {
+                languages.push_back(file.path().stem().string());
+            }
+        }
+    }
+    int language_index = 0;
+    for (size_t i = 0; i < languages.size(); i++) {
+        if (languages[i] == current_lang) {
+            language_index = (int)i;
+        }
+    }
+    if (!current_lang.empty() && language_index == 0) {
+        languages.push_back(current_lang);
+        language_index = (int)languages.size() - 1;
+    }
     const char *midi_music_labels[] = {
         "AdLib",
         "General MIDI (SC-155)",
@@ -199,6 +224,19 @@ int main(int argc, char* argv[]) {
                     ImGui::Checkbox(_labelPrefix("Digital FX").c_str(), &digital_fx);
                 }
 
+                if (ImGui::CollapsingHeader("Language / Subtitles", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    std::string shown = languages[language_index].empty() ? "Original (English)" : languages[language_index];
+                    if (ImGui::BeginCombo(_labelPrefix("Subtitles").c_str(), shown.c_str())) {
+                        for (size_t i = 0; i < languages.size(); i++) {
+                            std::string label = languages[i].empty() ? "Original (English)" : languages[i];
+                            if (ImGui::Selectable(label.c_str(), (int)i == language_index)) {
+                                language_index = (int)i;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::Checkbox(_labelPrefix("Midgame Subtitles").c_str(), &midgame_subtitles);
+                }
                 ImGui::Separator();
                 if (ImGui::Button("Save")) {
                     config.setInt ("Window", "width",       win_width);
@@ -229,6 +267,8 @@ int main(int argc, char* argv[]) {
                     config.setString("Sound", "mt32_rom_dir", mt32_rom_dir);
                     config.setInt ("Sound",  "midi_debug", midi_debug ? 1 : 0);
                     config.setBool("Sound", "digital_fx", digital_fx);
+                    config.setString("Language", "subtitles", languages[language_index]);
+                    config.setBool("Language", "midgame_subtitles", midgame_subtitles);
                     config.save(configPath);
                 }
                 ImGui::SameLine();

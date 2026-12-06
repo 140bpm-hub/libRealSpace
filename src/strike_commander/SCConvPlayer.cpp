@@ -8,6 +8,7 @@
 
 #include "precomp.h"
 #include "SCConvPlayer.h"
+#include "../realspace/Subtitles.h"
 
 SCConvPlayer::SCConvPlayer() : conversationID(0), initialized(false) {
     this->Game = &GameEngine::instance();
@@ -341,6 +342,8 @@ void ConvFrame::setSentence(const ConvRecord &record) {
         this->sound_file_name = new std::string(record.voice);
     }
     this->lip_text = record.text;
+    this->text_offset = record.offset;
+    this->has_text_offset = true;
     for (auto &c : this->lip_text) {
         if (c >= 'A' && c <= 'Z') {
             c = static_cast<char>(c - 'A' + 'a');
@@ -872,6 +875,7 @@ void SCConvPlayer::init() {
 
     convPak.InitFromRAM("CONV.PAK", convEntry->data, convEntry->size);
     this->font = FontManager.GetFont("..\\..\\DATA\\FONTS\\CONVFONT.SHP");
+    SubtitleKeys::configure();
 
     TreEntry *convPalettesEntry = Assets.GetEntryByName(Assets.conv_pal_filename);
     convPals.InitFromRAM("CONVPALS.PAK", convPalettesEntry->data, convPalettesEntry->size);
@@ -947,39 +951,76 @@ std::string SCConvPlayer::expandTextCodes(const std::string &raw) {
     return text;
 }
 
+std::string SCConvPlayer::currentText(void) {
+    std::string original = this->current_frame->text != nullptr ? this->current_frame->text : "";
+    if (!this->current_frame->has_text_offset) {
+        return original;
+    }
+    std::string key = SubtitleKeys::conversation(Assets.convpak_filename, this->conversationID,
+                                                 this->current_frame->text_offset);
+    return SubtitleCatalog::getInstance().text(key, original);
+}
+
 // Texte d'une réplique (Conv_DrawText_59F54) : lignes de 30 caractères au plus, coupées à l'espace précédent, chacune
 // centrée sur l'écran, haut de la ligne n à y = 156 + 15 × n (zone de texte en 152, y = 4 + 15 × n).
+// Translations (subtitle catalogue) can be longer: "\n" forces a new line, and more than three lines are moved
+// closer together so that they stay on the screen.
 void SCConvPlayer::DrawText(void) {
     if (this->current_frame->text == NULL) {
         return;
     }
-    std::string rest = this->expandTextCodes(this->current_frame->text);
-    int line = 0;
-    while (!rest.empty()) {
-        std::string current;
-        if (rest.size() > 30) {
-            size_t cut = 30;
-            while (cut > 0 && rest[cut] != ' ') {
-                cut--;
-            }
-            if (cut == 0) {
-                cut = 30;
-                current = rest.substr(0, cut);
-                rest = rest.substr(cut);
-            } else {
-                current = rest.substr(0, cut);
-                rest = rest.substr(cut + 1);
-            }
-        } else {
-            current = rest;
-            rest.clear();
+    std::string pending = this->expandTextCodes(this->currentText());
+    std::vector<std::string> lines;
+    size_t paragraph_start = 0;
+    while (paragraph_start < pending.size()) {
+        size_t paragraph_end = pending.find('\n', paragraph_start);
+        if (paragraph_end == std::string::npos) {
+            paragraph_end = pending.size();
         }
+        std::string rest = pending.substr(paragraph_start, paragraph_end - paragraph_start);
+        paragraph_start = paragraph_end + 1;
+        while (!rest.empty()) {
+            std::string current;
+            if (rest.size() > 30) {
+                size_t cut = 30;
+                while (cut > 0 && rest[cut] != ' ') {
+                    cut--;
+                }
+                if (cut == 0) {
+                    cut = 30;
+                    current = rest.substr(0, cut);
+                    rest = rest.substr(cut);
+                } else {
+                    current = rest.substr(0, cut);
+                    rest = rest.substr(cut + 1);
+                }
+            } else {
+                current = rest;
+                rest.clear();
+            }
+            lines.push_back(current);
+        }
+    }
+    int step = 15;
+    int top = 156;
+    if (lines.size() > 3) {
+        // 156 + 2 × 15 = 186 is the top of the third line in the original; keep the last line there.
+        step = (186 - 152) / (int)(lines.size() - 1);
+        if (step < 9) {
+            step = 9;
+        }
+        top = 186 - step * (int)(lines.size() - 1);
+        if (top < 124) {
+            top = 124;
+        }
+    }
+    for (size_t line = 0; line < lines.size(); line++) {
+        const std::string &current = lines[line];
         Point2D origin;
         origin.x = 0;
-        origin.y = 156 + 15 * line;
+        origin.y = top + step * (int)line;
         VGA.getFrameBuffer()->printText(this->font, &origin, (char *)current.c_str(), this->current_frame->textColor, 0,
                                         static_cast<uint32_t>(current.size()), 2, 0, TEXT_JUSTIFY_CENTER, 320);
-        line++;
     }
 }
 void SCConvPlayer::applyGroupPalette(void) {
@@ -1282,10 +1323,10 @@ void SCConvPlayer::clearZones(void) {
 // Zones de la question (CONV_SYSTEM.md § 7.5) : les bornes du jeu sont en unités de souris (x de 0 à 639), soit
 // x 59 à 139 à l'écran, sur la main ; partout ailleurs, refus. CheckZones s'arrête à la première zone trouvée.
 void SCConvPlayer::addContractChoiceZones(void) {
-    SCZone *accept = rectangleZone(1, "Accept Mission", 59, 113, 139, 199);
+    SCZone *accept = rectangleZone(1, SubtitleCatalog::getInstance().text(SubtitleKeys::ui("accept_mission"), "Accept Mission"), 59, 113, 139, 199);
     accept->onclick = std::bind(&SCConvPlayer::clicked, this, std::placeholders::_1, std::placeholders::_2);
     this->zones.push_back(accept);
-    SCZone *reject = rectangleZone(2, "Reject Mission", 0, 0, 319, 199);
+    SCZone *reject = rectangleZone(2, SubtitleCatalog::getInstance().text(SubtitleKeys::ui("reject_mission"), "Reject Mission"), 0, 0, 319, 199);
     reject->onclick = std::bind(&SCConvPlayer::clicked, this, std::placeholders::_1, std::placeholders::_2);
     this->zones.push_back(reject);
 }
@@ -1346,7 +1387,7 @@ void SCConvPlayer::addWingmanZones(ConvFrame *frame) {
         uint8_t pilot = frame->pilots[index];
         CharFigure *figure = frame->participants[index];
         SCZone *zone =
-            rectangleZone(pilot, "Select " + this->pilotNames()[pilot], bound[1], bound[2], bound[3], bound[4]);
+            rectangleZone(pilot, SubtitleCatalog::getInstance().text(SubtitleKeys::ui("select_pilot"), "Select") + " " + this->pilotNames()[pilot], bound[1], bound[2], bound[3], bound[4]);
         zone->onclick = std::bind(&SCConvPlayer::selectWingMan, this, std::placeholders::_1, std::placeholders::_2);
         zone->hover_shape = figure->appearances->GetShape(figure->image_offset + 1);
         zone->hover_shape->uncompressed = false;

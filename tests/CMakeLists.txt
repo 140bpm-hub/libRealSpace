@@ -10,6 +10,7 @@ add_executable(libRealSpace_tests ${TEST_SOURCE} ${TEST_HEADER})
 target_include_directories(libRealSpace_tests
     PRIVATE
     ${CMAKE_SOURCE_DIR}/src
+    ${SDL2_INCLUDE_DIRS}
 )
 
 # Lier avec les bibliothèques du projet et Google Test
@@ -20,6 +21,9 @@ target_link_libraries(libRealSpace_tests
     realspace
     GTest::gtest
     GTest::gtest_main
+    imgui::imgui
+    ${SDL2_LIBRARIES}
+    ${OPENGL_LIBRARIES}
 )
 
 # Ajouter les tests à CTest

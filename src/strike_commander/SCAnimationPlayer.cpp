@@ -9,6 +9,7 @@
 #include "precomp.h"
 #include "SCAnimationPlayer.h"
 #include "SCMidGamesEnum.h"
+#include "../realspace/Subtitles.h"
 
 static bool compareDrawEntries(const MIDGAME_DRAW_ENTRY &a, const MIDGAME_DRAW_ENTRY &b) {
     if (a.depth != b.depth) {
@@ -115,6 +116,7 @@ void SCAnimationPlayer::init(){
     font->InitFromPAK(fontPak);
     this->fonts.push_back(font);
     this->fonts.push_back(FontManager.GetFont("..\\..\\DATA\\FONTS\\CONVFONT.SHP"));
+    SubtitleKeys::configure();
 }
 
 static char lipChar(const std::string &text, int index) {
@@ -464,6 +466,109 @@ void SCAnimationPlayer::drawText(RSFont *font, MIDGAME_TEXT_LINE *textLine, cons
     }
 }
 
+void SCAnimationPlayer::startVoiceSubtitle(MIDGAME_SHOT_SOUND *sound) {
+    SubtitleCatalog &catalog = SubtitleCatalog::getInstance();
+    if (!catalog.midgame_subtitles || !catalog.active()) {
+        return;
+    }
+    std::string key = SubtitleKeys::midgameVoice(sound->pak, sound->pak_entry_id);
+    if (key.empty()) {
+        return;
+    }
+    std::string text = catalog.spoken(key);
+    if (text.empty()) {
+        printf("MIDGAME: pas de sous-titre pour %s\n", key.c_str());
+        return;
+    }
+    this->voice_subtitle = text;
+}
+
+uint8_t SCAnimationPlayer::nearestColor(int r, int g, int b) {
+    int best = 0;
+    int best_distance = 1 << 30;
+    for (int i = 0; i < 256; i++) {
+        int dr = (int)this->palette.colors[i].r - r;
+        int dg = (int)this->palette.colors[i].g - g;
+        int db = (int)this->palette.colors[i].b - b;
+        int distance = dr * dr + dg * dg + db * db;
+        if (distance < best_distance) {
+            best_distance = distance;
+            best = i;
+        }
+    }
+    return (uint8_t)best;
+}
+
+// Spoken line under the picture, in the black band of the midgames (from y = MIDGAME_BAND_BOTTOM), centred and
+// wrapped at 300 pixels, white with a dark shadow so that it can be read on full screen shots too.
+void SCAnimationPlayer::drawVoiceSubtitle(MIDGAME_SHOT *shot) {
+    if (this->voice_subtitle.empty()) {
+        return;
+    }
+    if (!Mixer.isSoundPlaying()) {
+        this->voice_subtitle.clear();
+        return;
+    }
+    if (this->fonts.size() < 2 || this->fonts[1] == nullptr) {
+        return;
+    }
+    RSFont *font = this->fonts[1];
+    static const int max_width = 300;
+    std::vector<std::string> lines;
+    size_t paragraph_start = 0;
+    const std::string &text = this->voice_subtitle;
+    while (paragraph_start < text.size()) {
+        size_t paragraph_end = text.find('\n', paragraph_start);
+        if (paragraph_end == std::string::npos) {
+            paragraph_end = text.size();
+        }
+        std::string paragraph = text.substr(paragraph_start, paragraph_end - paragraph_start);
+        paragraph_start = paragraph_end + 1;
+        std::string line;
+        size_t start = 0;
+        while (start <= paragraph.size()) {
+            size_t end = paragraph.find(' ', start);
+            if (end == std::string::npos) {
+                end = paragraph.size();
+            }
+            std::string word = paragraph.substr(start, end - start);
+            std::string candidate = line.empty() ? word : line + " " + word;
+            if (!line.empty() && textWidth(font, candidate) > max_width) {
+                lines.push_back(line);
+                line = word;
+            } else {
+                line = candidate;
+            }
+            start = end + 1;
+        }
+        if (!line.empty()) {
+            lines.push_back(line);
+        }
+    }
+    if (lines.empty()) {
+        return;
+    }
+    RLEShape *letter = font->GetShapeForChar('A');
+    int line_step = (letter != nullptr ? letter->GetHeight() : 10) + 3;
+    int top = MIDGAME_BAND_BOTTOM + 4;
+    int bottom_limit = 200 - 2;
+    if (top + line_step * (int)lines.size() > bottom_limit) {
+        top = bottom_limit - line_step * (int)lines.size();
+    }
+    uint8_t white = this->nearestColor(255, 255, 255);
+    uint8_t black = this->nearestColor(0, 0, 0);
+    for (size_t i = 0; i < lines.size(); i++) {
+        Point2D position;
+        position.x = (320 - textWidth(font, lines[i])) / 2;
+        position.y = top + (int)i * line_step;
+        if (shot->full_screen) {
+            Point2D shadow = {position.x + 1, position.y + 1};
+            VGA.getFrameBuffer()->printText(font, shadow, lines[i], black);
+        }
+        VGA.getFrameBuffer()->printText(font, position, lines[i], white);
+    }
+}
+
 void SCAnimationPlayer::drawBackground(FrameBuffer *fb, MIDGAME_SHOT *shot, MIDGAME_SHOT_BG *bg, int frame, int fpsupdate) {
     if (bg->image == nullptr) {
         return;
@@ -716,6 +821,7 @@ void SCAnimationPlayer::runFrame(void){
                    sound->frame_start);
             Mixer.playSoundVoc(sound->sound->data, sound->sound->size);
             sound->played = true;
+            this->startVoiceSubtitle(sound);
         }
     }
     for (auto bg : shot->background) {
@@ -883,6 +989,7 @@ void SCAnimationPlayer::runFrame(void){
             continue;
         }
         std::string text = this->midgame_text_db->midgame_texts[textLine->key].DATA[textLine->id];
+        text = SubtitleCatalog::getInstance().text(SubtitleKeys::midgameText(textLine->key, textLine->id), text);
         if (fpsupdate && frame == textLine->frame_start) {
             printf("MIDGAME: plan %d, texte %s %d, police %d, couleur %d, alignement %d : \"%s\"\n", shot_counter,
                    textLine->key.c_str(), textLine->id, textLine->font_id, textLine->color, textLine->align,
@@ -890,6 +997,7 @@ void SCAnimationPlayer::runFrame(void){
         }
         drawText(this->fonts[textLine->font_id], textLine, text);
     }
+    this->drawVoiceSubtitle(shot);
     if (!pause) {
         fps_counter++;
         fps+=fpsupdate;
