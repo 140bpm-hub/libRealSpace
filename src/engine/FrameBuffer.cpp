@@ -1,5 +1,6 @@
 #include "precomp.h"
 #include "FrameBuffer.h"
+#include "HDArtPack.h"
 
 FrameBuffer::FrameBuffer(int w, int h) {
     this->framebuffer = new uint8_t[w * h]();
@@ -22,12 +23,20 @@ void FrameBuffer::clear() {
     memset(this->framebuffer, 255, this->width * this->height);
     if (this->hasHD()) {
         this->hd->clear();
+        if (this->hd_true_dirty) {
+            std::fill(this->hd_true.begin(), this->hd_true.end(), Texel{});
+            this->hd_true_dirty = false;
+        }
     }
 }
 void FrameBuffer::fillWithColor(uint8_t color) {
     memset(this->framebuffer, color, this->width * this->height);
     if (this->hasHD()) {
         this->hd->fillWithColor(color);
+        if (this->hd_true_dirty) {
+            std::fill(this->hd_true.begin(), this->hd_true.end(), Texel{});
+            this->hd_true_dirty = false;
+        }
     }
 }
 bool FrameBuffer::drawShape(RLEShape *shape) {
@@ -729,7 +738,7 @@ void FrameBuffer::hdShape(RLEShape *shape, bool withBox, int bx1, int bx2, int b
         this->hdSmoothRegion(y0, y1);
         return;
     }
-    if (this->hd_filter_art) {
+    if (this->hd_art || this->hd_filter_art) {
         this->hdFilteredRegion(shape, y0, y1);
         return;
     }
@@ -927,6 +936,35 @@ void FrameBuffer::hdFilteredRegion(RLEShape *shape, int y0, int y1) {
         if (this->hd_art_cache.size() > 2048) {
             this->hd_art_cache.clear();
         }
+        HDArtEntry entry;
+        entry.x0 = minx * s;
+        entry.y0 = miny * s;
+        entry.w = (maxx - minx + 1) * s;
+        entry.h = (maxy - miny + 1) * s;
+        const int rw = maxx - minx + 1, rh = maxy - miny + 1;
+        const HDArtImage *image = nullptr;
+        if (this->hd_art && this->hd_palette != nullptr) {
+            HDArtPack &pack = HDArtPack::instance();
+            const uint8_t *region = this->hd_scratch + (size_t)miny * w + minx;
+            if (pack.dump_enabled) {
+                pack.dump(hash, rw, rh, region, w, (const uint8_t *)this->hd_palette->colors);
+            }
+            if (pack.load_enabled) {
+                image = pack.find(hash, rw, rh);
+            }
+        }
+        if (image != nullptr) {
+            this->buildReplacement(entry, image, this->hd_scratch + (size_t)miny * w + minx, w, rw, rh);
+            it = this->hd_art_cache.emplace(key, std::move(entry)).first;
+        } else if (!this->hd_filter_art) {
+            entry.pixels.resize((size_t)entry.w * entry.h);
+            for (int Y = 0; Y < entry.h; Y++)
+                for (int X = 0; X < entry.w; X++)
+                    entry.pixels[(size_t)Y * entry.w + X] = this->hd_scratch[(size_t)(miny + Y / s) * w + minx + X / s];
+            it = this->hd_art_cache.emplace(key, std::move(entry)).first;
+        }
+    }
+    if (it == this->hd_art_cache.end()) {
         // Source with one transparent pixel of margin, so outer edges get rounded too.
         const int sw = maxx - minx + 3, sh = maxy - miny + 3;
         std::vector<uint8_t> a((size_t)sw * sh, 255), b;
@@ -963,6 +1001,14 @@ void FrameBuffer::hdFilteredRegion(RLEShape *shape, int y0, int y1) {
     }
     const HDArtEntry &e = it->second;
     FrameBuffer *dst = this->hd;
+    const bool tc = !e.truecolor.empty();
+    if (tc) {
+        const size_t n = (size_t)dst->width * dst->height;
+        if (this->hd_true.size() != n) {
+            this->hd_true.assign(n, Texel{});
+        }
+        this->hd_true_dirty = true;
+    }
     for (int Y = 0; Y < e.h; Y++) {
         int dy = e.y0 + Y;
         if (dy < 0 || dy >= dst->height) continue;
@@ -972,10 +1018,111 @@ void FrameBuffer::hdFilteredRegion(RLEShape *shape, int y0, int y1) {
             int dx = e.x0 + X;
             if (src[X] != 255 && dx >= 0 && dx < dst->width) {
                 drow[dx] = src[X];
+                if (tc) {
+                    this->hd_true[(size_t)dy * dst->width + dx] = e.truecolor[(size_t)Y * e.w + X];
+                }
             }
         }
     }
     for (int yy = miny; yy <= maxy; yy++) {
         memset(this->hd_scratch + (size_t)yy * w + minx, 255, maxx - minx + 1);
+    }
+}
+
+// Fills entry from an HD replacement picture: resampled to the HD rectangle
+// (bilinear when enlarging, box average when shrinking), alpha < 1/2 is
+// transparent, every pixel gets the nearest palette index (for the game
+// logic and anything drawn over it) and its true colour.
+void FrameBuffer::buildReplacement(HDArtEntry &entry, const HDArtImage *image, const uint8_t *orig, int origPitch, int origW, int origH) {
+    const Texel *pal = this->hd_palette->colors;
+    uint64_t pkey = 1469598103934665603ULL;
+    for (int i = 0; i < 256; i++) {
+        pkey = (pkey ^ pal[i].r) * 1099511628211ULL;
+        pkey = (pkey ^ pal[i].g) * 1099511628211ULL;
+        pkey = (pkey ^ pal[i].b) * 1099511628211ULL;
+    }
+    if (this->hd_quant.empty() || this->hd_quant_key != pkey) {
+        this->hd_quant.resize(32 * 32 * 32);
+        for (int r = 0; r < 32; r++)
+            for (int g = 0; g < 32; g++)
+                for (int b = 0; b < 32; b++) {
+                    int R = r * 8 + 4, G = g * 8 + 4, B = b * 8 + 4;
+                    int best = 0, bestd = INT32_MAX;
+                    for (int i = 0; i < 255; i++) {
+                        int dr = R - pal[i].r, dg = G - pal[i].g, db = B - pal[i].b;
+                        int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+                        if (d < bestd) { bestd = d; best = i; }
+                    }
+                    this->hd_quant[(r * 32 + g) * 32 + b] = (uint8_t)best;
+                }
+        this->hd_quant_key = pkey;
+    }
+    const int tw = entry.w, th = entry.h;
+    const int iw = image->width, ih = image->height;
+    entry.pixels.assign((size_t)tw * th, 255);
+    entry.truecolor.assign((size_t)tw * th, Texel{});
+    const float fx = (float)iw / tw, fy = (float)ih / th;
+    // Upscalers often drop the alpha channel: then the outline comes from the
+    // original picture, interpolated so it is smooth too.
+    bool hasAlpha = false;
+    for (size_t i = 3; i < image->rgba.size(); i += 4) {
+        if (image->rgba[i] != 255) { hasAlpha = true; break; }
+    }
+    const int s = this->hd_scale;
+    auto origSet = [&](int x, int y) -> float {
+        if (x < 0 || y < 0 || x >= origW || y >= origH) return 0.0f;
+        return orig[(size_t)y * origPitch + x] != 255 ? 1.0f : 0.0f;
+    };
+    auto px = [&](int x, int y) -> const uint8_t * {
+        x = (std::max)(0, (std::min)(iw - 1, x));
+        y = (std::max)(0, (std::min)(ih - 1, y));
+        return &image->rgba[((size_t)y * iw + x) * 4];
+    };
+    for (int Y = 0; Y < th; Y++) {
+        for (int X = 0; X < tw; X++) {
+            float acc[4] = {0, 0, 0, 0};
+            if (fx <= 1.0f && fy <= 1.0f) {
+                float u = (X + 0.5f) * fx - 0.5f, v = (Y + 0.5f) * fy - 0.5f;
+                int x0 = (int)floorf(u), y0 = (int)floorf(v);
+                float ax = u - x0, ay = v - y0;
+                const float wts[4] = {(1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay};
+                const uint8_t *p[4] = {px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1)};
+                for (int k = 0; k < 4; k++) {
+                    float a = p[k][3] / 255.0f * wts[k];
+                    acc[0] += p[k][0] * a; acc[1] += p[k][1] * a; acc[2] += p[k][2] * a; acc[3] += a;
+                }
+            } else {
+                int xa = (int)(X * fx), xb = (std::max)(xa + 1, (int)((X + 1) * fx));
+                int ya = (int)(Y * fy), yb = (std::max)(ya + 1, (int)((Y + 1) * fy));
+                int n = 0;
+                for (int yy = ya; yy < yb; yy++)
+                    for (int xx = xa; xx < xb; xx++) {
+                        const uint8_t *p = px(xx, yy);
+                        float a = p[3] / 255.0f;
+                        acc[0] += p[0] * a; acc[1] += p[1] * a; acc[2] += p[2] * a; acc[3] += a;
+                        n++;
+                    }
+                for (int c = 0; c < 4; c++) acc[c] /= n;
+            }
+            if (!hasAlpha) {
+                float u = (X + 0.5f) / s - 0.5f, v = (Y + 0.5f) / s - 0.5f;
+                int x0 = (int)floorf(u), y0 = (int)floorf(v);
+                float ax = u - x0, ay = v - y0;
+                float cov = origSet(x0, y0) * (1 - ax) * (1 - ay) + origSet(x0 + 1, y0) * ax * (1 - ay) +
+                            origSet(x0, y0 + 1) * (1 - ax) * ay + origSet(x0 + 1, y0 + 1) * ax * ay;
+                if (cov < 0.5f || acc[3] <= 0.0f) {
+                    continue;
+                }
+            } else if (acc[3] < 0.5f) {
+                continue;
+            }
+            uint8_t r = (uint8_t)(std::min)(255.0f, acc[0] / acc[3] + 0.5f);
+            uint8_t g = (uint8_t)(std::min)(255.0f, acc[1] / acc[3] + 0.5f);
+            uint8_t b = (uint8_t)(std::min)(255.0f, acc[2] / acc[3] + 0.5f);
+            uint8_t idx = this->hd_quant[((r >> 3) * 32 + (g >> 3)) * 32 + (b >> 3)];
+            entry.pixels[(size_t)Y * tw + X] = idx;
+            Texel &t = entry.truecolor[(size_t)Y * tw + X];
+            t.r = r; t.g = g; t.b = b; t.a = (uint8_t)(idx + 1);
+        }
     }
 }

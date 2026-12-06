@@ -41,8 +41,18 @@ private:
     struct HDArtEntry {
         int x0{0}, y0{0}, w{0}, h{0}; // HD rectangle
         std::vector<uint8_t> pixels;  // 255 = transparent
+        std::vector<Texel> truecolor; // HD replacement colours (a = index + 1), may be empty
     };
     std::unordered_map<std::string, HDArtEntry> hd_art_cache;
+    // True colour of HD replacement pictures, per HD pixel. A value is only
+    // used while the HD pixel still holds the index it was written with
+    // (a = index + 1), so anything drawn over it later wins.
+    std::vector<Texel> hd_true;
+    bool hd_true_dirty{false};
+    // Nearest palette index for RGB (32x32x32 cube), built for hd_palette.
+    std::vector<uint8_t> hd_quant;
+    uint64_t hd_quant_key{0};
+    void buildReplacement(HDArtEntry &entry, const struct HDArtImage *image, const uint8_t *orig, int origPitch, int origW, int origH);
 public:
     uint8_t *framebuffer{nullptr};
     int width{0};
@@ -99,9 +109,15 @@ public:
     // smooth while straight strokes keep their width.
     bool hd_smooth_shapes{false}; // every shape (HUD symbols and text)
     bool hd_smooth_text{false};   // only text printed with printText*
-    // Pixel-art filter (Scale2x/Scale3x, palette exact) for the other
-    // bitmaps (cockpit art, instruments) when they are enlarged.
+    // Art path for the other bitmaps (cockpit pictures, instruments): HD
+    // replacement pictures (HDArtPack) and dump mode, else the pixel-art
+    // filter (Scale2x/3x, palette exact) when hd_filter_art is set.
+    bool hd_art{false};
     bool hd_filter_art{false};
+    // Palette of the pictures, needed for replacements and dumps.
+    const VGAPalette *hd_palette{nullptr};
+    // True colours of HD replacements for the current picture, or nullptr.
+    const Texel *getHDTrueColor() const { return (hasHD() && hd_true_dirty) ? hd_true.data() : nullptr; }
     // Copies only the 320x200 picture, the HD shadow is left as it is.
     void blitLogical(FrameBuffer *src, int x, int y);
     // Blits another framebuffer; uses its HD shadow when both have one.

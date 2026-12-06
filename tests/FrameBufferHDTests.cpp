@@ -202,3 +202,73 @@ TEST(FrameBufferHD, ArtFilter) {
     fb.drawShape(&shape);
     EXPECT_EQ(0, memcmp(first.data(), hd->framebuffer, first.size()));
 }
+
+#include "engine/HDArtPack.h"
+#include <filesystem>
+
+// Dump a cockpit picture, then use the dumped file as its HD replacement.
+TEST(FrameBufferHD, ArtDumpAndReplace) {
+    namespace fs = std::filesystem;
+    fs::path base = fs::temp_directory_path() / "lrs_hdart_test";
+    fs::remove_all(base);
+    HDArtPack &pack = HDArtPack::instance();
+    pack.dump_dir = (base / "dump").string() + "/";
+    pack.dir = (base / "pack").string() + "/";
+    pack.dump_min_pixels = 1;
+    pack.dump_enabled = true;
+    pack.load_enabled = true;
+
+    VGAPalette pal{};
+    for (int i = 0; i < 256; i++) pal.colors[i] = {(uint8_t)i, (uint8_t)(255 - i), 40, 255};
+
+    std::vector<uint8_t> data;
+    auto s16 = [&](int16_t v) { data.push_back(v & 0xFF); data.push_back((v >> 8) & 0xFF); };
+    s16(4); s16(0); s16(0); s16(4);
+    for (int y = 0; y < 5; y++) { s16(5 << 1); s16(0); s16(y); for (int x = 0; x < 5; x++) data.push_back((uint8_t)(10 + x + y)); }
+    s16(0);
+    RLEShape shape;
+    shape.init(data.data(), data.size());
+    Point2D pos = {3, 2};
+    shape.SetPosition(&pos);
+
+    {
+        FrameBuffer fb(20, 20);
+        fb.setHDScale(3, false);
+        fb.hd_art = true;
+        fb.hd_palette = &pal;
+        fb.clear();
+        fb.drawShape(&shape);
+        EXPECT_EQ(fb.getHDTrueColor(), nullptr);
+    }
+    std::vector<fs::path> dumped;
+    for (auto &e : fs::directory_iterator(base / "dump")) dumped.push_back(e.path());
+    ASSERT_EQ(dumped.size(), 1u);
+    EXPECT_NE(dumped[0].filename().string().find("_5x5.png"), std::string::npos);
+
+    fs::create_directories(base / "pack");
+    fs::copy_file(dumped[0], base / "pack" / dumped[0].filename());
+    pack.dump_enabled = false;
+    pack.reset();
+    FrameBuffer fb(20, 20);
+    fb.setHDScale(3, false);
+    fb.hd_art = true;
+    fb.hd_palette = &pal;
+    fb.clear();
+    fb.drawShape(&shape);
+    const Texel *tc = fb.getHDTrueColor();
+    ASSERT_NE(tc, nullptr);
+    FrameBuffer *hd = fb.getHD();
+    // Centre of the logical pixel (4, 3): index 10 + 1 + 1 = 12.
+    int i = (3 * 3 + 1) * hd->width + 4 * 3 + 1;
+    // The index is the nearest palette colour (32 levels per channel), the true colour is exact.
+    EXPECT_NEAR(hd->framebuffer[i], 12, 1);
+    EXPECT_EQ(tc[i].a, hd->framebuffer[i] + 1);
+    EXPECT_EQ(tc[i].r, 12);
+    EXPECT_EQ(tc[i].g, 243);
+    // Outside the picture nothing is set.
+    EXPECT_EQ(tc[0].a, 0);
+    fb.clear();
+    EXPECT_EQ(fb.getHDTrueColor(), nullptr);
+    pack.dump_min_pixels = 256;
+    fs::remove_all(base);
+}

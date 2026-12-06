@@ -70,6 +70,8 @@ int main(int argc, char* argv[]) {
     int hd_cockpit_scale = config.getInt("Video", "hd_cockpit_scale", 0);
     bool hud_vector = config.getBool("Video", "hud_vector", true);
     bool cockpit_art_filter = config.getBool("Video", "cockpit_art_filter", true);
+    bool hd_art = config.getBool("Video", "hd_art", true);
+    bool hd_art_dump = config.getBool("Video", "hd_art_dump", false);
     int hud_glow = config.getInt("Video", "hud_glow", 35);
     int terrain_shadow_lift = config.getInt("Game", "terrain_shadow_lift", 8);
     int terrain_shadow_range = config.getInt("Game", "terrain_shadow_range", 35);
@@ -192,6 +194,8 @@ int main(int argc, char* argv[]) {
                     ImGui::SliderInt(_labelPrefix("HD Cockpit Scale (0=auto, 1=off)").c_str(), &hd_cockpit_scale, 0, 8);
                     ImGui::Checkbox(_labelPrefix("Vector HUD").c_str(), &hud_vector);
                     ImGui::Checkbox(_labelPrefix("Cockpit Art Filter").c_str(), &cockpit_art_filter);
+                    ImGui::Checkbox(_labelPrefix("HD Cockpit Pictures").c_str(), &hd_art);
+                    ImGui::Checkbox(_labelPrefix("Dump Cockpit Pictures").c_str(), &hd_art_dump);
                     ImGui::SliderInt(_labelPrefix("HUD Glow").c_str(), &hud_glow, 0, 100);
 
                 }
@@ -228,6 +232,8 @@ int main(int argc, char* argv[]) {
                     config.setInt ("Video",  "hd_cockpit_scale", hd_cockpit_scale);
                     config.setBool("Video",  "hud_vector", hud_vector);
                     config.setBool("Video",  "cockpit_art_filter", cockpit_art_filter);
+                    config.setBool("Video",  "hd_art", hd_art);
+                    config.setBool("Video",  "hd_art_dump", hd_art_dump);
                     config.setInt ("Video",  "hud_glow", hud_glow);
                     config.setInt ("Game",   "terrain_shadow_lift", terrain_shadow_lift);
                     config.setInt ("Game",   "terrain_shadow_range", terrain_shadow_range);

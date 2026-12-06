@@ -1492,7 +1492,9 @@ void SCCockpit::Render(CockpitFace face) {
     const bool vector_hud = hd_scale > 1 && VGA.hud_vector;
     fb->setHDScale(hd_scale, false);
     fb->hd_smooth_text = vector_hud;
+    fb->hd_art = hd_scale > 1;
     fb->hd_filter_art = hd_scale > 1 && VGA.cockpit_art_filter;
+    fb->hd_palette = &this->palette;
     if (this->hud_framebuffer != nullptr) {
         this->hud_framebuffer->setHDScale(vector_hud ? hd_scale * VGA.hudSupersampling() : hd_scale, false);
         this->hud_framebuffer->hd_smooth_shapes = vector_hud;
@@ -1707,6 +1709,7 @@ void SCCockpit::Render(CockpitFace face) {
     // The VGA framebuffer is shared with menus and scenes: HD only for the cockpit.
     fb->setHDScale(1);
     fb->hd_smooth_text = false;
+    fb->hd_art = false;
     fb->hd_filter_art = false;
     if (this->hud_framebuffer != nullptr) {
         // The 3D cockpit reads the 320x200 HUD only, no need to keep the HD copy.
